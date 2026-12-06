@@ -24,8 +24,10 @@ An interactive 3D grid-based Rube Goldberg marble contraption builder set on a s
   - **Pulley Drop Relay (`⇪`, ↑2 floors)** — Incoming marble drops into a weighted bottom catch bucket, spinning an overhead brass pulley wheel to yank open an upper release gate 2 floors up and launch a waiting marble.
 
 ### Modes & Controls
-- **4 Multi-Story Puzzles**, a working **4-Story 5-Marble Demo Machine** showcasing all 4 Relays, and **Free Sandbox**.
-- **Left-Click:** Place piece (or click a placed Cog 90° to flip spin) · **Right-Click / `X`:** Erase piece · **`R`:** Rotate 90° · **`F`:** Flip Cog spin (`CCW`/`CW`) · **`Q` / `E` (or `F1`–`F6`):** Switch vertical build floor · **Left-Drag:** Orbit camera · **Right-Drag / `WASD` / Arrows:** Move/pan camera · **Scroll:** Zoom · **`Space`:** Release marble / Reset.
+- **4 Pre-Built Machines (`▶ Pre-Built (4)`):** Ready to watch immediately (or edit & remix) — **1 · Grand 4-Relay** (all 4 relays), **2 · Sky Leapfrog** (dual Spring Jumps + Steam Lift up to Floor 5), **3 · Double Corkscrew** (6-floor plunge through two Corkscrew Drops & CW/CCW Cog Bumpers), and **4 · Relay Gauntlet** (6-marble, 5-relay chain reaction).
+- **4 Build Puzzles (`🔧 Puzzles (4)`):** Locked Start & Goal endpoints across multiple floors (`First Descent`, `Steam Climb`, `Corkscrew Drop`, `Chain Relay`).
+- **Free Sandbox (`✦ Sandbox`):** Open 8×8×6 workbench with movable Start & Goal.
+- **Controls:** **Left-Click:** Place piece (or click a placed Cog 90° to flip spin) · **Right-Click / `X`:** Erase piece · **`R`:** Rotate 90° · **`F`:** Flip Cog spin (`CCW`/`CW`) · **`Q` / `E` (or `F1`–`F6`):** Switch vertical build floor · **Left-Drag:** Orbit camera · **Right-Drag / `WASD` / Arrows:** Move/pan camera · **Scroll:** Zoom · **`Space`:** Release marble / Reset.
 
 ## Sources
 

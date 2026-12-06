@@ -37,7 +37,7 @@ import {
 } from './pieces';
 import type { PieceRuntime } from './pieces';
 import { LEVELS, createPlacedPiece } from './levels';
-import type { LevelDef } from './levels';
+import type { LevelCategory, LevelDef } from './levels';
 import { createParticleSystems } from './particles';
 import { WorkshopAudio } from './audio';
 
@@ -90,6 +90,27 @@ style.textContent = `
     letter-spacing: 0.04em;
     padding: 0.3rem 0.65rem;
     border-radius: 8px;
+  }
+  .mode-tabs {
+    display: flex;
+    gap: 0.28rem;
+  }
+  .mode-btn {
+    border: 1px solid rgba(226, 174, 74, 0.34);
+    background: rgba(24, 17, 14, 0.82);
+    color: #e4cfa9;
+    padding: 0.28rem 0.62rem;
+    border-radius: 7px;
+    font-size: 0.74rem;
+    font-weight: 700;
+    cursor: pointer;
+    transition: all 0.15s ease;
+  }
+  .mode-btn:hover { border-color: #f3c460; color: #fff4dd; }
+  .mode-btn.active {
+    background: linear-gradient(180deg, #27b46a, #177b47);
+    color: #071f12;
+    border-color: #79f7b5;
   }
   .level-tabs {
     display: flex;
@@ -663,12 +684,14 @@ topLeft.className = 'top-left';
 topLeft.innerHTML = `
   <div class="brand-row">
     <div class="ui-panel brand-title">Goldberg’s Toy Factory</div>
-    <div class="level-tabs" id="level-tabs"></div>
+    <div class="mode-tabs" id="mode-tabs"></div>
   </div>
+  <div class="level-tabs" id="level-tabs"></div>
   <div class="level-tagline" id="level-tagline"></div>
 `;
 app.appendChild(topLeft);
 
+const modeTabsEl = topLeft.querySelector<HTMLElement>('#mode-tabs')!;
 const levelTabsEl = topLeft.querySelector<HTMLElement>('#level-tabs')!;
 const taglineEl = topLeft.querySelector<HTMLElement>('#level-tagline')!;
 
@@ -791,8 +814,12 @@ function showVictoryBanner(): void {
   bannerEl.className = 'banner victory show';
   bannerTitleEl.textContent = '★ Toy Delivered!';
   bannerSubEl.textContent = `Completed ${currentLevel.name} with ${placedMap.size} contraption pieces.`;
-  const idx = LEVELS.findIndex((l) => l.id === currentLevel.id);
-  bannerNextBtn.style.display = idx >= 0 && idx < LEVELS.length - 1 ? 'inline-flex' : 'none';
+  const catLevels = LEVELS.filter((l) => l.category === currentLevel.category);
+  const idx = catLevels.findIndex((l) => l.id === currentLevel.id);
+  const hasNext = idx >= 0 && idx < catLevels.length - 1;
+  bannerNextBtn.style.display = hasNext ? 'inline-flex' : 'none';
+  bannerNextBtn.textContent =
+    currentLevel.category === 'prebuilt' ? 'Next Machine →' : 'Next Level →';
 }
 
 function showFailedBanner(msg: string): void {
@@ -868,9 +895,39 @@ function refreshGhost(): void {
   scene.add(ghostObj);
 }
 
+let activeCategory: LevelCategory = 'prebuilt';
+
+function renderLevelTabs(): void {
+  for (const btn of Array.from(modeTabsEl.querySelectorAll<HTMLButtonElement>('.mode-btn'))) {
+    btn.classList.toggle('active', btn.dataset['cat'] === activeCategory);
+  }
+  levelTabsEl.innerHTML = '';
+  const items = LEVELS.filter((l) => l.category === activeCategory);
+  if (items.length <= 1) {
+    levelTabsEl.style.display = 'none';
+    return;
+  }
+  levelTabsEl.style.display = 'flex';
+  for (const lvl of items) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'tab-btn';
+    btn.dataset['levelId'] = lvl.id;
+    btn.textContent = lvl.name;
+    btn.classList.toggle('active', lvl.id === currentLevel.id);
+    btn.addEventListener('click', () => {
+      audio.unlock();
+      loadLevel(lvl);
+      audio.playTick(680);
+    });
+    levelTabsEl.appendChild(btn);
+  }
+}
+
 function loadLevel(level: LevelDef): void {
   stopSimulation();
   currentLevel = level;
+  activeCategory = level.category;
   clearAllPieces();
   for (const p of level.pieces) {
     placePieceOnBoard(
@@ -878,10 +935,7 @@ function loadLevel(level: LevelDef): void {
     );
   }
   taglineEl.textContent = level.tagline;
-
-  for (const btn of Array.from(levelTabsEl.querySelectorAll<HTMLButtonElement>('.tab-btn'))) {
-    btn.classList.toggle('active', btn.dataset['levelId'] === level.id);
-  }
+  renderLevelTabs();
 
   // Ensure selected tool isn't locked endpoint
   if (selectedTool !== 'erase') {
@@ -896,19 +950,25 @@ function loadLevel(level: LevelDef): void {
   controls.target.set(0, 1.5, 0);
 }
 
-// Build Level Tab Buttons
-for (const lvl of LEVELS) {
+// Build Mode Category Buttons (Pre-Built Machines | Build Puzzles | Free Sandbox)
+const MODE_CATEGORIES: Array<{ cat: LevelCategory; label: string }> = [
+  { cat: 'prebuilt', label: '▶ Pre-Built (4)' },
+  { cat: 'puzzle', label: '🔧 Puzzles (4)' },
+  { cat: 'sandbox', label: '✦ Sandbox' },
+];
+for (const m of MODE_CATEGORIES) {
   const btn = document.createElement('button');
   btn.type = 'button';
-  btn.className = 'tab-btn';
-  btn.dataset['levelId'] = lvl.id;
-  btn.textContent = lvl.name;
+  btn.className = 'mode-btn';
+  btn.dataset['cat'] = m.cat;
+  btn.textContent = m.label;
   btn.addEventListener('click', () => {
     audio.unlock();
-    loadLevel(lvl);
-    audio.playTick(680);
+    const first = LEVELS.find((l) => l.category === m.cat);
+    if (first) loadLevel(first);
+    audio.playTick(720);
   });
-  levelTabsEl.appendChild(btn);
+  modeTabsEl.appendChild(btn);
 }
 
 // ============================================================================
@@ -1376,8 +1436,8 @@ function evaluateContraptionTriggers(dt: number): void {
     // 6. CORKSCREW DROP (Verticality DOWN -2 floors!)
     if (
       p.type === 'corkscrew' &&
-      Math.abs(dy - (2 * LEVEL_H + DECK_THICK + MARBLE_RADIUS)) < 0.72 &&
-      Math.hypot(dx, dz) < 0.85 &&
+      Math.abs(dy - (2 * LEVEL_H + DECK_THICK + MARBLE_RADIUS)) < 0.78 &&
+      Math.hypot(dx, dz) < 0.98 &&
       simTime - rt.lastTriggerTime > 1.2
     ) {
       rt.lastTriggerTime = simTime;
@@ -1698,8 +1758,9 @@ muteBtn.addEventListener('click', () => {
 });
 bannerEditBtn.addEventListener('click', () => stopSimulation());
 bannerNextBtn.addEventListener('click', () => {
-  const idx = LEVELS.findIndex((l) => l.id === currentLevel.id);
-  const next = LEVELS[idx + 1];
+  const catLevels = LEVELS.filter((l) => l.category === currentLevel.category);
+  const idx = catLevels.findIndex((l) => l.id === currentLevel.id);
+  const next = catLevels[idx + 1];
   if (next) loadLevel(next);
 });
 
