@@ -68,8 +68,10 @@ export interface PieceRuntime {
   liftPlatform?: THREE.Object3D;
   bumperCog?: THREE.Object3D;
   bumperCapMat?: THREE.MeshStandardMaterial;
+  bumperArrow?: THREE.Object3D;
   bumperGlow?: number;
   bumperBodyId?: number;
+  spinDir: 1 | -1;
   bellPivot?: THREE.Object3D;
   bellAngle?: number;
   bellVel?: number;
@@ -178,6 +180,7 @@ export function buildPieceVisual(
   type: PieceType,
   mats: WorkshopMaterials,
   isGhost = false,
+  spinDir: 1 | -1 = -1,
 ): {
   group: THREE.Group;
   xyloBars?: XylophoneBarAnim[];
@@ -185,6 +188,7 @@ export function buildPieceVisual(
   liftPlatform?: THREE.Object3D;
   bumperCog?: THREE.Object3D;
   bumperCapMat?: THREE.MeshStandardMaterial;
+  bumperArrow?: THREE.Object3D;
   bellPivot?: THREE.Object3D;
   chevronMat?: THREE.MeshStandardMaterial;
   dominoPlaceholders?: THREE.Mesh[];
@@ -939,12 +943,41 @@ export function buildPieceVisual(
   cogHolder.add(cap);
   group.add(cogHolder);
 
-  // Small inner corner guide post at (+0.7, -0.7)
+  // Small inner corner guide post at (+0.72, -0.72)
   const innerPost = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.16, 0.46, 10), mats.copper);
   innerPost.position.set(0.72, DECK_THICK + 0.23, -0.72);
   group.add(innerPost);
 
-  return { group, bumperCog, bumperCapMat };
+  // Glowing directional sweep arrow on deck showing which way the cog spins & sweeps!
+  // spinDir = -1 (CCW from above) sweeps +X -> -Z; spinDir = +1 (CW) sweeps -Z -> +X
+  const bumperArrow = new THREE.Group();
+  const arrowMesh = buildFlowChevron(bumperArrow, mats.amberGlow, DECK_THICK + 0.02, 0, 1.05);
+  arrowMesh.position.set(0, DECK_THICK + 0.02, 0);
+  applyBumperArrowPose(bumperArrow, spinDir);
+  group.add(bumperArrow);
+
+  return { group, bumperCog, bumperCapMat, bumperArrow };
+}
+
+function applyBumperArrowPose(arrow: THREE.Object3D, spinDir: 1 | -1): void {
+  if (spinDir === -1) {
+    // CCW: sweeps from +X toward -Z (exit -Z)
+    arrow.position.set(0.06, 0, -0.58);
+    arrow.rotation.y = Math.PI;
+  } else {
+    // CW: sweeps from -Z toward +X (exit +X)
+    arrow.position.set(0.58, 0, -0.06);
+    arrow.rotation.y = Math.PI / 2;
+  }
+}
+
+/** Reverses a placed Cog 90° piece's spin direction live in-place. */
+export function toggleBumperSpin(rt: PieceRuntime): 1 | -1 {
+  const next: 1 | -1 = rt.spinDir === -1 ? 1 : -1;
+  rt.spinDir = next;
+  rt.placed.spinDir = next;
+  if (rt.bumperArrow) applyBumperArrowPose(rt.bumperArrow, next);
+  return next;
 }
 
 /**
@@ -990,8 +1023,9 @@ export function instantiatePiece(
 ): PieceRuntime {
   const origin = gridToWorld(placed.gx, placed.gy, placed.gz);
   const yaw = rotToYaw(placed.rot);
+  const spinDir: 1 | -1 = placed.spinDir ?? -1;
 
-  const built = buildPieceVisual(placed.type, mats, false);
+  const built = buildPieceVisual(placed.type, mats, false, spinDir);
   const root = new THREE.Group();
   root.position.copy(origin);
   root.userData['pieceId'] = placed.id;
@@ -1040,7 +1074,9 @@ export function instantiatePiece(
     liftPlatform: built.liftPlatform,
     bumperCog: built.bumperCog,
     bumperCapMat: built.bumperCapMat,
+    bumperArrow: built.bumperArrow,
     bumperGlow: 0,
+    spinDir,
     bellPivot: built.bellPivot,
     bellAngle: 0,
     bellVel: 0,
@@ -1419,9 +1455,8 @@ export function resetPieceRuntime(rt: PieceRuntime): void {
 /** Animates a placed piece every frame (spinning cogs, xylophone glow, bell swing, domino sync). */
 export function updatePieceRuntime(rt: PieceRuntime, dt: number, time: number): void {
   if (rt.bumperCog) {
-    // Counter-clockwise from above (since rotation.x = +pi/2 flips local +Z downward)
-    // so front teeth visibly whisk the marble along the exit direction!
-    rt.bumperCog.rotation.z -= dt * 3.2;
+    // spinDir = -1 spins CCW from above (sweeping +X -> -Z); +1 spins CW (sweeping -Z -> +X)
+    rt.bumperCog.rotation.z += rt.spinDir * dt * 3.2;
   }
   if (rt.bumperCapMat && rt.bumperGlow !== undefined) {
     rt.bumperGlow = Math.max(0, rt.bumperGlow - dt * 2.8);
@@ -1476,8 +1511,9 @@ export function buildGhostVisual(
   type: PieceType,
   mats: WorkshopMaterials,
   valid: boolean,
+  spinDir: 1 | -1 = -1,
 ): THREE.Group {
-  const built = buildPieceVisual(type, mats, true);
+  const built = buildPieceVisual(type, mats, true, spinDir);
   const ghostMat = valid ? mats.ghostValid : mats.ghostInvalid;
   built.group.traverse((obj) => {
     if (obj instanceof THREE.Mesh) {

@@ -146,7 +146,7 @@ export const PIECE_CATALOG: PieceDef[] = [
     name: 'Cog Bumper',
     shortName: 'Cog 90°',
     badge: '⚙',
-    hint: 'Spinning 45° brass gear deflector with snappy pinball bounce',
+    hint: 'Spinning 45° brass gear deflector — press F (or click placed Cog) to reverse spin',
     verticalSpan: 1,
   },
   {
@@ -180,6 +180,8 @@ export interface PlacedPiece {
   gy: number;
   gz: number;
   rot: Rotation;
+  /** Spin direction for Cog 90° bumper: -1 = CCW (from above), +1 = CW */
+  spinDir?: 1 | -1;
   locked?: boolean;
 }
 

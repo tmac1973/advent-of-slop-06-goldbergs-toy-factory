@@ -16,7 +16,7 @@ An interactive 3D grid-based Rube Goldberg marble contraption builder set on a s
 - **Spring Trampoline (`⤴`, ↑1 floor, +2 tiles forward)** — Calibrated ballistic spring pad with a live dotted trajectory preview arc.
 - **Steam Lift (`⇑`, ↑2 floors)** — Vertical brass-and-glass pneumatic elevator shaft.
 - **Corkscrew Drop (`⇓`, ↓2 floors)** — Helical brass spiral funnel dropping two full stories.
-- **Spinning Cog Bumper (`⚙`)** — 45° rotating brass gear deflector sweeping marbles crisply around 90° corners.
+- **Spinning Cog Bumper (`⚙`)** — 45° rotating brass gear deflector with user-reversible spin direction (`F` or click placed Cog to flip `CCW`/`CW` and sweep marbles in either direction).
 - **4 Chain-Reaction Relays (`RELAY`):**
   - **Domino Relay (`▯▯`)** — Incoming marble parks at entry while 3 copper dominoes cascade and knock a waiting relay marble off the far exit tee.
   - **Pendulum Hammer Relay (`⏉`)** — Incoming marble trips a glowing latch to drop a cocked overhead brass mallet, blasting a waiting relay marble forward at boosted speed.
@@ -25,7 +25,7 @@ An interactive 3D grid-based Rube Goldberg marble contraption builder set on a s
 
 ### Modes & Controls
 - **4 Multi-Story Puzzles**, a working **4-Story 5-Marble Demo Machine** showcasing all 4 Relays, and **Free Sandbox**.
-- **Left-Click:** Place piece · **Right-Click / `X`:** Erase piece · **`R`:** Rotate 90° · **`Q` / `E` (or `F1`–`F6`):** Switch vertical build floor · **Left-Drag:** Orbit camera · **Right-Drag / `WASD` / Arrows:** Move/pan camera · **Scroll:** Zoom · **`Space`:** Release marble / Reset.
+- **Left-Click:** Place piece (or click a placed Cog 90° to flip spin) · **Right-Click / `X`:** Erase piece · **`R`:** Rotate 90° · **`F`:** Flip Cog spin (`CCW`/`CW`) · **`Q` / `E` (or `F1`–`F6`):** Switch vertical build floor · **Left-Drag:** Orbit camera · **Right-Drag / `WASD` / Arrows:** Move/pan camera · **Scroll:** Zoom · **`Space`:** Release marble / Reset.
 
 ## Sources
 

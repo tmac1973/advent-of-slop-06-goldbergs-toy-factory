@@ -12,6 +12,7 @@ export interface LevelDef {
     gy: number;
     gz: number;
     rot: Rotation;
+    spinDir?: 1 | -1;
     locked?: boolean;
   }>;
 }
@@ -105,6 +106,7 @@ export function createPlacedPiece(
   gz: number,
   rot: Rotation,
   locked = false,
+  spinDir?: 1 | -1,
 ): PlacedPiece {
   return {
     id: `p_${nextPieceId++}`,
@@ -113,6 +115,7 @@ export function createPlacedPiece(
     gy,
     gz,
     rot,
+    spinDir,
     locked,
   };
 }

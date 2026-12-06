@@ -32,6 +32,7 @@ import {
   buildGhostVisual,
   instantiatePiece,
   resetPieceRuntime,
+  toggleBumperSpin,
   updatePieceRuntime,
 } from './pieces';
 import type { PieceRuntime } from './pieces';
@@ -558,6 +559,7 @@ let currentLevel: LevelDef = LEVELS[0]!;
 let activeFloor = 1; // 0..5 (displayed Floor 1..6)
 let selectedTool: PieceType | 'erase' = 'straight';
 let selectedRot: Rotation = 3; // Facing +X by default
+let selectedSpinDir: 1 | -1 = -1; // Cog 90° spin: -1 = CCW, +1 = CW
 let followCam = true;
 let simTime = 0;
 let airborneUntil = 0;
@@ -709,6 +711,12 @@ rotBtn.type = 'button';
 rotBtn.className = 'action-btn';
 rotBtn.innerHTML = `<span>↻ Rotate 90°</span><span class="kbd">R</span>`;
 
+const flipBtn = document.createElement('button');
+flipBtn.type = 'button';
+flipBtn.className = 'action-btn';
+flipBtn.title = 'Reverse Cog 90° spin direction (or hover a placed Cog and press F)';
+flipBtn.innerHTML = `<span>⇄ Cog Spin</span><span class="kbd">CCW · F</span>`;
+
 const eraseBtn = document.createElement('button');
 eraseBtn.type = 'button';
 eraseBtn.className = 'action-btn';
@@ -729,7 +737,7 @@ muteBtn.type = 'button';
 muteBtn.className = 'action-btn';
 muteBtn.innerHTML = `<span>🔊 Sound</span><span class="kbd">On</span>`;
 
-rightActions.append(runBtn, rotBtn, eraseBtn, followBtn, clearBtn, muteBtn);
+rightActions.append(runBtn, rotBtn, flipBtn, eraseBtn, followBtn, clearBtn, muteBtn);
 app.appendChild(rightActions);
 
 // Bottom Piece Palette Dock
@@ -804,6 +812,7 @@ function updatePaletteInfo(): void {
   floorRail.style.opacity = isBuild ? '1' : '0.45';
   floorRail.style.pointerEvents = isBuild ? 'auto' : 'none';
   rotBtn.disabled = !isBuild;
+  flipBtn.disabled = !isBuild;
   eraseBtn.disabled = !isBuild;
 
   if (simMode === 'running') {
@@ -829,6 +838,7 @@ function selectTool(tool: PieceType | 'erase'): void {
     btn.disabled = Boolean(def?.unique && !currentLevel.allowMoveEndpoints);
   }
   eraseBtn.classList.toggle('toggled', tool === 'erase');
+  updateFlipBtnLabel();
   refreshGhost();
   updatePaletteInfo();
 }
@@ -851,8 +861,8 @@ function refreshGhost(): void {
   if (simMode !== 'build' || selectedTool === 'erase' || !hoverCell) return;
 
   const valid = canPlaceAt(selectedTool, hoverCell.gx, activeFloor, hoverCell.gz);
-  ghostKey = `${selectedTool}_${hoverCell.gx}_${activeFloor}_${hoverCell.gz}_${selectedRot}_${valid}`;
-  ghostObj = buildGhostVisual(selectedTool, mats, valid);
+  ghostKey = `${selectedTool}_${hoverCell.gx}_${activeFloor}_${hoverCell.gz}_${selectedRot}_${selectedSpinDir}_${valid}`;
+  ghostObj = buildGhostVisual(selectedTool, mats, valid, selectedSpinDir);
   ghostObj.position.copy(gridToWorld(hoverCell.gx, activeFloor, hoverCell.gz));
   ghostObj.rotation.y = rotToYaw(selectedRot);
   scene.add(ghostObj);
@@ -863,7 +873,9 @@ function loadLevel(level: LevelDef): void {
   currentLevel = level;
   clearAllPieces();
   for (const p of level.pieces) {
-    placePieceOnBoard(createPlacedPiece(p.type, p.gx, p.gy, p.gz, p.rot, Boolean(p.locked)));
+    placePieceOnBoard(
+      createPlacedPiece(p.type, p.gx, p.gy, p.gz, p.rot, Boolean(p.locked), p.spinDir),
+    );
   }
   taglineEl.textContent = level.tagline;
 
@@ -1250,7 +1262,7 @@ function evaluateContraptionTriggers(dt: number): void {
       return;
     }
 
-    // 1b. SPINNING COG BUMPER (45° Pinball Deflector — handled outside world.step() for crisp 90° exit!)
+    // 1b. SPINNING COG BUMPER (45° Pinball Deflector — sweeps marble in the user-chosen spin direction!)
     if (
       p.type === 'bumper' &&
       dy > 0 &&
@@ -1260,10 +1272,9 @@ function evaluateContraptionTriggers(dt: number): void {
     ) {
       rt.lastTriggerTime = simTime;
       rt.bumperGlow = 1.0;
-      const right = rotToRight(p.rot); // local +X
-      const vDotFwd = marbleBody.velocity.x * fwd.dx + marbleBody.velocity.z * fwd.dz;
-      const vDotRight = marbleBody.velocity.x * right.dx + marbleBody.velocity.z * right.dz;
-      const exitDir = vDotFwd > -vDotRight ? right : { dx: -fwd.dx, dz: -fwd.dz };
+      const right = rotToRight(p.rot); // local +X (CW exit)
+      // spinDir = -1 (CCW) sweeps toward -Z local (-fwd); spinDir = +1 (CW) sweeps toward +X local (+right)
+      const exitDir = rt.spinDir === -1 ? { dx: -fwd.dx, dz: -fwd.dz } : right;
       const speed = Math.max(5.8, Math.hypot(marbleBody.velocity.x, marbleBody.velocity.z));
 
       marbleBody.position.set(
@@ -1524,8 +1535,7 @@ function updateHoverFromEvent(e: PointerEvent): void {
   }
 }
 
-function tryEraseAtPointer(): void {
-  // First try raycasting directly against 3D placed pieces so you can right-click erase on ANY floor!
+function findPieceAtPointer(): PieceRuntime | null {
   raycaster.setFromCamera(pointerNDC, camera);
   const pieceHits = raycaster.intersectObjects(piecesGroup.children, true);
   for (const h of pieceHits) {
@@ -1534,24 +1544,49 @@ function tryEraseAtPointer(): void {
     const pid = cur?.userData['pieceId'];
     if (typeof pid === 'string') {
       for (const rt of placedMap.values()) {
-        if (rt.placed.id === pid) {
-          if (rt.placed.locked) return;
-          removePieceRuntime(rt);
-          audio.playRemove();
-          refreshGhost();
-          return;
-        }
+        if (rt.placed.id === pid) return rt;
       }
     }
   }
-  // Fallback: erase piece on active floor cell
   if (hoverCell) {
-    const occ = findPieceOccupying(hoverCell.gx, activeFloor, hoverCell.gz);
-    if (occ && !occ.placed.locked) {
-      removePieceRuntime(occ);
-      audio.playRemove();
-      refreshGhost();
-    }
+    return findPieceOccupying(hoverCell.gx, activeFloor, hoverCell.gz);
+  }
+  return null;
+}
+
+function updateFlipBtnLabel(): void {
+  const dirLabel = selectedSpinDir === -1 ? 'CCW' : 'CW';
+  flipBtn.innerHTML = `<span>⇄ Cog Spin</span><span class="kbd">${dirLabel} · F</span>`;
+  flipBtn.classList.toggle('toggled', selectedTool === 'bumper');
+}
+
+function handleFlipSpin(): void {
+  if (simMode !== 'build') return;
+  audio.unlock();
+  // If pointer is over an already-placed Cog 90° piece, flip its spin live in-place!
+  const hit = findPieceAtPointer();
+  if (hit && hit.placed.type === 'bumper') {
+    const next = toggleBumperSpin(hit);
+    selectedSpinDir = next;
+    updateFlipBtnLabel();
+    const pos = gridToWorld(hit.placed.gx, hit.placed.gy, hit.placed.gz);
+    particles.emitSparks(pos.add(new THREE.Vector3(0, 0.45, 0)), 10, 0xffd56a, 2.8);
+    audio.playTick(next === -1 ? 820 : 660);
+    return;
+  }
+  // Otherwise flip the placement spin direction for the next Cog 90°
+  selectedSpinDir = selectedSpinDir === -1 ? 1 : -1;
+  updateFlipBtnLabel();
+  audio.playTick(selectedSpinDir === -1 ? 820 : 660);
+  refreshGhost();
+}
+
+function tryEraseAtPointer(): void {
+  const occ = findPieceAtPointer();
+  if (occ && !occ.placed.locked) {
+    removePieceRuntime(occ);
+    audio.playRemove();
+    refreshGhost();
   }
 }
 
@@ -1582,10 +1617,31 @@ renderer.domElement.addEventListener('pointerup', (e) => {
       tryEraseAtPointer();
       return;
     }
+    // Left-clicking an existing Cog 90° while Cog 90° is selected reverses its spin in-place!
+    if (selectedTool === 'bumper') {
+      const hit = findPieceAtPointer();
+      if (hit && hit.placed.type === 'bumper') {
+        const next = toggleBumperSpin(hit);
+        selectedSpinDir = next;
+        updateFlipBtnLabel();
+        const pos = gridToWorld(hit.placed.gx, hit.placed.gy, hit.placed.gz);
+        particles.emitSparks(pos.add(new THREE.Vector3(0, 0.45, 0)), 10, 0xffd56a, 2.8);
+        audio.playTick(next === -1 ? 820 : 660);
+        return;
+      }
+    }
     if (!hoverCell) return;
     if (canPlaceAt(selectedTool, hoverCell.gx, activeFloor, hoverCell.gz)) {
       placePieceOnBoard(
-        createPlacedPiece(selectedTool, hoverCell.gx, activeFloor, hoverCell.gz, selectedRot, false),
+        createPlacedPiece(
+          selectedTool,
+          hoverCell.gx,
+          activeFloor,
+          hoverCell.gz,
+          selectedRot,
+          false,
+          selectedTool === 'bumper' ? selectedSpinDir : undefined,
+        ),
       );
       particles.emitSparks(
         gridToWorld(hoverCell.gx, activeFloor, hoverCell.gz).add(new THREE.Vector3(0, 0.35, 0)),
@@ -1613,6 +1669,9 @@ rotBtn.addEventListener('click', () => {
   selectedRot = ((selectedRot + 1) % 4) as Rotation;
   audio.playTick(840);
   refreshGhost();
+});
+flipBtn.addEventListener('click', () => {
+  handleFlipSpin();
 });
 eraseBtn.addEventListener('click', () => {
   audio.unlock();
@@ -1660,6 +1719,8 @@ window.addEventListener('keydown', (e) => {
     selectedRot = ((selectedRot + 1) % 4) as Rotation;
     audio.playTick(840);
     refreshGhost();
+  } else if (key === 'f' && simMode === 'build') {
+    handleFlipSpin();
   } else if (key === 'e' && simMode === 'build') {
     audio.unlock();
     setActiveFloor(activeFloor + 1);
