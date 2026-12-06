@@ -1,4 +1,4 @@
-# Goldberg’s Toy Factory — Steampunk Clockwork Tower
+# Goldberg’s Toy Factory — 3D Contraption Builder
 
 Day 6 of [Advent of AI Slop](https://advent-of-slop.quesma.com) (December 2026).
 
@@ -6,32 +6,37 @@ Live page: [https://tmac1973.github.io/advent-of-slop-06-goldbergs-toy-factory/]
 
 ## What was built
 
-A moody, non-interactive 3rd-person 3D kinetic diorama set inside a Victorian steampunk cuckoo-clock tower. Driven by real 3D rigid-body physics with physical brass guide rails and smart anti-stall guidance, a raw wooden toy core spirals perpetually down seven mechanical stages:
+An interactive 3D grid-based Rube Goldberg marble contraption builder set on a steampunk brass-and-mahogany toymaker’s workbench, featuring **6 vertical elevation floors**, real 3D rigid-body physics (`cannon-es`), automatic telescoping brass support stilts under elevated tracks, and a movable, rotatable 3rd-person camera (with toggleable marble Follow Cam).
 
-1. **Cuckoo Summit** — Backlit Roman-numeral clock faces, hinged chalet doors, and an extending mechanical brass cuckoo that nudges the wooden core onto the launch chute.
-2. **Domino Balcony** — Real-physics riveted copper-and-mahogany dominoes cascading alongside the rolling toy to trip a counterweight seesaw gate and bounce off a copper drum pad.
-3. **Brass Xylophone** — Fourteen spring-mounted resonant brass bars that depress, glow amber, emit sparks, and chime a Victorian minor-key music-box melody.
-4. **Enamel Cauldron** — A churning copper varnish vat that coats the raw wooden blank in glossy crimson enamel and riveted brass bands.
-5. **Plinko Cog Gallery** — Translucent glass-shielded pinball run filled with spinning brass cog bumpers and a sweeping clockwork pendulum.
-6. **Steam-Press Assembly Tunnel** — Twin overhead pneumatic brass stamping presses that hiss steam and attach glowing aviator goggles, ear-cogs, a miniature stovepipe top hat, and a spinning golden wind-up key.
-7. **The Grand Bronze Bell & Counterweight Hoist** — The finished automaton toy rings a swinging bronze tower bell, settles into a velvet-lined gift crate on the rotating foundry turntable, and triggers a vertical brass hoist elevator to lift a fresh wooden blank back to the summit.
+### Contraption Palette (12 Pieces)
+- **Start Hopper (`▶`) & Goal Toy Box (`★`)** — Releases the clockwork marble and celebrates delivery with a swinging bronze victory bell and confetti sparks (movable in Free Sandbox and Demo Machine).
+- **Straight Track (`━`), Sloped Ramp (`╲`, ↓1 floor), & 90° Curve (`╭`)** — Core modular tracks that snap cleanly across floors.
+- **Xylophone Chime (`♪`)** — Spring-mounted brass bars that dip, glow amber, and chime a musical scale on contact.
+- **Steam Booster (`»`)** — Pneumatic pad that accelerates the marble forward in a puff of steam.
+- **Spring Trampoline (`⤴`, ↑1 floor, +2 tiles forward)** — Calibrated ballistic spring pad with a live dotted trajectory preview arc.
+- **Steam Lift (`⇑`, ↑2 floors)** — Vertical brass-and-glass pneumatic elevator shaft.
+- **Corkscrew Drop (`⇓`, ↓2 floors)** — Helical brass spiral funnel dropping two full stories.
+- **Domino Relay (`▯▯`)** — Incoming marble parks at the entry while three copper dominoes cascade and knock a waiting relay marble off the far exit tee.
+- **Spinning Cog Bumper (`⚙`)** — 45° rotating brass gear deflector with snappy 90° bounce.
 
-Click the discreet **Sound Off / Sound On** pill in the bottom-right corner to enable synthesized Web Audio clockwork foley, xylophone chimes, steam bursts, and the resonant bronze bell.
+### Modes & Controls
+- **3 Multi-Story Puzzles**, a working **4-Story Demo Machine** showcasing all 12 pieces, and **Free Sandbox**.
+- **Left-Click:** Place piece · **Right-Click / `X`:** Erase piece · **`R`:** Rotate 90° · **`Q` / `E` (or `F1`–`F6`):** Switch vertical build floor · **Left-Drag:** Orbit camera · **Right-Drag / `WASD` / Arrows:** Move/pan camera · **Scroll:** Zoom · **`Space`:** Release marble / Reset.
 
 ## Sources
 
-All visuals, PBR textures, geometry, and sound effects are generated procedurally in the browser — no external image, model, or audio assets are used.
+All 3D models, PBR textures, and sound effects are generated procedurally in the browser — no external images, models, or audio files are used.
 
-- [Three.js](https://threejs.org/) — 3D WebGL rendering, PBR environment lighting, procedural gear/lathe geometry, and particle systems.
-- [cannon-es](https://pmndrs.github.io/cannon-es/) — 3D rigid-body physics for the rolling toy core, cascading dominoes, track colliders, and Plinko bumpers.
-- [Web Audio API](https://developer.mozilla.org/en-US/docs/Web/API/Web_Audio_API) — Real-time procedural foley and music-box synthesis.
+- [Three.js](https://threejs.org/) — 3D WebGL rendering, `OrbitControls`, PBR lighting, procedural gear/lathe geometry, and particle systems.
+- [cannon-es](https://pmndrs.github.io/cannon-es/) — 3D rigid-body physics for the marble, cascading dominoes, ramps, curves, and bumpers.
+- [Web Audio API](https://developer.mozilla.org/en-US/docs/Web/API/Web_Audio_API) — Real-time procedural foley, chimes, spring boings, steam hisses, and bronze victory bell.
 - Template: [QuesmaOrg/advent-of-slop-template](https://github.com/QuesmaOrg/advent-of-slop-template)
 
 ## How it was made
 
 - **Model:** Gemini (High)
 - **Agent:** Antigravity
-- **Tokens used:** ~120k tokens (brainstorming, implementation across 8 TypeScript modules, live browser verification, physics/camera refinement, and deployment)
+- **Tokens used:** ~240k tokens (full redesign from kinetic diorama to 3D 6-floor grid contraption builder, real physics + Domino Relay + vertical contraptions, iterative browser testing, and deployment)
 
 ## Commands
 

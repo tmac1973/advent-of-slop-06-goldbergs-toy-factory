@@ -24,14 +24,14 @@ interface SparkItem {
 
 export interface ParticleSystems {
   group: THREE.Group;
-  emitSteam: (pos: THREE.Vector3, count: number, options?: {
-    tint?: number;
-    speed?: number;
-    scale?: number;
-    opacity?: number;
-  }) => void;
+  emitSteam: (
+    pos: THREE.Vector3,
+    count: number,
+    options?: { tint?: number; speed?: number; scale?: number; opacity?: number },
+  ) => void;
   emitSparks: (pos: THREE.Vector3, count: number, colorHex?: number, speed?: number) => void;
-  update: (dt: number, time: number, ventPositions: THREE.Vector3[]) => void;
+  emitVictoryBurst: (pos: THREE.Vector3) => void;
+  update: (dt: number, time: number) => void;
 }
 
 export function createParticleSystems(): ParticleSystems {
@@ -39,15 +39,13 @@ export function createParticleSystems(): ParticleSystems {
   const steamTex = createSteamTexture();
   const sparkTex = createSparkTexture();
 
-  // =========================================================================
-  // 1. BILLOWING STEAM PUFF POOL (Soft Sprite Billboards)
-  // =========================================================================
-  const STEAM_POOL_SIZE = 110;
+  // Soft billowing steam sprites
+  const STEAM_POOL = 80;
   const steamPool: SteamPuff[] = [];
-  for (let i = 0; i < STEAM_POOL_SIZE; i++) {
+  for (let i = 0; i < STEAM_POOL; i++) {
     const mat = new THREE.SpriteMaterial({
       map: steamTex,
-      color: 0xf7ead8,
+      color: 0xf7ecd8,
       transparent: true,
       opacity: 0,
       depthWrite: false,
@@ -61,8 +59,8 @@ export function createParticleSystems(): ParticleSystems {
       vel: new THREE.Vector3(),
       age: 0,
       maxAge: 1,
-      startScale: 0.5,
-      endScale: 2.5,
+      startScale: 0.35,
+      endScale: 1.5,
       baseOpacity: 0.45,
       active: false,
     });
@@ -70,34 +68,31 @@ export function createParticleSystems(): ParticleSystems {
   let steamCursor = 0;
 
   const emitSteam: ParticleSystems['emitSteam'] = (pos, count, options = {}) => {
-    const tint = options.tint ?? 0xf7e8d2;
-    const speed = options.speed ?? 1.4;
-    const scale = options.scale ?? 1.0;
+    const tint = options.tint ?? 0xf7ead4;
+    const speed = options.speed ?? 1.2;
+    const scale = options.scale ?? 0.85;
     const opacity = options.opacity ?? 0.42;
 
     for (let i = 0; i < count; i++) {
       const p = steamPool[steamCursor];
-      steamCursor = (steamCursor + 1) % STEAM_POOL_SIZE;
+      steamCursor = (steamCursor + 1) % STEAM_POOL;
       if (!p) continue;
-
       p.active = true;
       p.age = 0;
-      p.maxAge = 1.6 + Math.random() * 1.4;
-      p.startScale = (0.45 + Math.random() * 0.35) * scale;
-      p.endScale = (2.2 + Math.random() * 1.3) * scale;
+      p.maxAge = 0.9 + Math.random() * 0.85;
+      p.startScale = (0.3 + Math.random() * 0.2) * scale;
+      p.endScale = (1.3 + Math.random() * 0.8) * scale;
       p.baseOpacity = opacity * (0.8 + Math.random() * 0.4);
-
       p.sprite.position.set(
-        pos.x + (Math.random() - 0.5) * 0.45,
-        pos.y + (Math.random() - 0.5) * 0.3,
-        pos.z + (Math.random() - 0.5) * 0.45,
+        pos.x + (Math.random() - 0.5) * 0.32,
+        pos.y + (Math.random() - 0.5) * 0.2,
+        pos.z + (Math.random() - 0.5) * 0.32,
       );
       p.vel.set(
-        (Math.random() - 0.5) * speed * 1.3,
-        speed * (0.65 + Math.random() * 0.8),
-        (Math.random() - 0.5) * speed * 1.3,
+        (Math.random() - 0.5) * speed * 1.1,
+        speed * (0.65 + Math.random() * 0.7),
+        (Math.random() - 0.5) * speed * 1.1,
       );
-
       p.mat.color.setHex(tint);
       p.mat.rotation = Math.random() * Math.PI * 2;
       p.mat.opacity = 0;
@@ -106,10 +101,8 @@ export function createParticleSystems(): ParticleSystems {
     }
   };
 
-  // =========================================================================
-  // 2. HOT GOLDEN SPARKS & ENAMEL GLINTS (Points Buffer)
-  // =========================================================================
-  const MAX_SPARKS = 180;
+  // Golden & celebratory sparks
+  const MAX_SPARKS = 220;
   const sparkPool: SparkItem[] = [];
   const sparkPositions = new Float32Array(MAX_SPARKS * 3);
   const sparkColors = new Float32Array(MAX_SPARKS * 3);
@@ -118,7 +111,7 @@ export function createParticleSystems(): ParticleSystems {
     sparkPool.push({
       pos: new THREE.Vector3(0, -100, 0),
       vel: new THREE.Vector3(),
-      color: new THREE.Color(0xffcc55),
+      color: new THREE.Color(0xffd25a),
       age: 1,
       maxAge: 1,
       active: false,
@@ -131,7 +124,7 @@ export function createParticleSystems(): ParticleSystems {
   sparkGeo.setAttribute('color', new THREE.BufferAttribute(sparkColors, 3));
   const sparkMat = new THREE.PointsMaterial({
     map: sparkTex,
-    size: 0.42,
+    size: 0.34,
     vertexColors: true,
     transparent: true,
     blending: THREE.AdditiveBlending,
@@ -146,40 +139,42 @@ export function createParticleSystems(): ParticleSystems {
     pos,
     count,
     colorHex = 0xffcf55,
-    speed = 4.2,
+    speed = 3.8,
   ) => {
     for (let i = 0; i < count; i++) {
       const s = sparkPool[sparkCursor];
       sparkCursor = (sparkCursor + 1) % MAX_SPARKS;
       if (!s) continue;
-
       s.active = true;
       s.age = 0;
       s.maxAge = 0.45 + Math.random() * 0.55;
       s.pos.copy(pos);
-      const theta = Math.random() * Math.PI * 2;
-      const up = 0.35 + Math.random() * 0.9;
-      const rad = 0.5 + Math.random() * 0.9;
-      s.vel.set(Math.cos(theta) * speed * rad, speed * up, Math.sin(theta) * speed * rad);
+      const a = Math.random() * Math.PI * 2;
+      const up = 0.45 + Math.random() * 0.95;
+      const rad = 0.35 + Math.random() * 0.85;
+      s.vel.set(Math.cos(a) * speed * rad, speed * up, Math.sin(a) * speed * rad);
       s.color.setHex(colorHex);
     }
   };
 
-  // =========================================================================
-  // 3. FLOATING AMBIENT WORKSHOP DUST MOTES
-  // =========================================================================
-  const DUST_COUNT = 220;
+  const emitVictoryBurst = (pos: THREE.Vector3): void => {
+    const palette = [0xffd85c, 0x52f29c, 0xff5a5f, 0x66e0ff, 0xffb347];
+    for (const hex of palette) {
+      emitSparks(pos, 16, hex, 5.4);
+    }
+    emitSteam(pos, 10, { tint: 0xffe8c2, speed: 1.8, scale: 1.1, opacity: 0.48 });
+  };
+
+  // Subtle ambient workshop dust motes
+  const DUST_COUNT = 120;
   const dustBase = new Float32Array(DUST_COUNT * 3);
   const dustPos = new Float32Array(DUST_COUNT * 3);
   const dustPhases = new Float32Array(DUST_COUNT);
 
   for (let i = 0; i < DUST_COUNT; i++) {
-    const a = Math.random() * Math.PI * 2;
-    const r = 4.5 + Math.random() * 14.5;
-    const y = 1.0 + Math.random() * 30.0;
-    dustBase[i * 3] = Math.cos(a) * r;
-    dustBase[i * 3 + 1] = y;
-    dustBase[i * 3 + 2] = Math.sin(a) * r;
+    dustBase[i * 3] = (Math.random() - 0.5) * 24;
+    dustBase[i * 3 + 1] = 0.8 + Math.random() * 10;
+    dustBase[i * 3 + 2] = (Math.random() - 0.5) * 24;
     dustPhases[i] = Math.random() * Math.PI * 2;
   }
 
@@ -187,40 +182,16 @@ export function createParticleSystems(): ParticleSystems {
   dustGeo.setAttribute('position', new THREE.BufferAttribute(dustPos, 3));
   const dustMat = new THREE.PointsMaterial({
     map: sparkTex,
-    color: 0xffd596,
-    size: 0.2,
+    color: 0xffd99e,
+    size: 0.14,
     transparent: true,
-    opacity: 0.45,
+    opacity: 0.38,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
   });
-  const dustPoints = new THREE.Points(dustGeo, dustMat);
-  group.add(dustPoints);
+  group.add(new THREE.Points(dustGeo, dustMat));
 
-  let ambientVentTimer = 0;
-
-  const update = (dt: number, time: number, ventPositions: THREE.Vector3[]): void => {
-    // Periodic atmospheric boiler steam plumes from tower vents & furnace hearth
-    ambientVentTimer += dt;
-    if (ambientVentTimer >= 0.22) {
-      ambientVentTimer = 0;
-      if (ventPositions.length > 0) {
-        const vent = ventPositions[Math.floor(Math.random() * ventPositions.length)];
-        if (vent) {
-          emitSteam(vent, 2, { speed: 1.05, scale: 1.35, opacity: 0.34 });
-        }
-      }
-      // Rising warm amber-tinted furnace steam from foundry pit
-      const fa = Math.random() * Math.PI * 2;
-      emitSteam(new THREE.Vector3(Math.cos(fa) * 2.6, 0.6, Math.sin(fa) * 2.6), 1, {
-        tint: 0xffd5b0,
-        speed: 1.3,
-        scale: 1.85,
-        opacity: 0.24,
-      });
-    }
-
-    // Update steam sprites
+  const update = (dt: number, time: number): void => {
     for (const p of steamPool) {
       if (!p.active) continue;
       p.age += dt;
@@ -231,16 +202,14 @@ export function createParticleSystems(): ParticleSystems {
       }
       const u = p.age / p.maxAge;
       p.sprite.position.addScaledVector(p.vel, dt);
-      p.vel.multiplyScalar(1 - dt * 0.55);
-      p.vel.y += dt * 0.45; // Buoyant warm steam drift
-      p.mat.rotation += dt * 0.35;
-
-      const fade = u < 0.18 ? u / 0.18 : 1 - (u - 0.18) / 0.82;
+      p.vel.multiplyScalar(1 - dt * 0.6);
+      p.vel.y += dt * 0.5;
+      p.mat.rotation += dt * 0.4;
+      const fade = u < 0.2 ? u / 0.2 : 1 - (u - 0.2) / 0.8;
       p.mat.opacity = p.baseOpacity * Math.max(0, fade);
       p.sprite.scale.setScalar(THREE.MathUtils.lerp(p.startScale, p.endScale, u));
     }
 
-    // Update ballistic sparks
     const posAttr = sparkGeo.getAttribute('position') as THREE.BufferAttribute;
     const colAttr = sparkGeo.getAttribute('color') as THREE.BufferAttribute;
     for (let i = 0; i < MAX_SPARKS; i++) {
@@ -256,7 +225,7 @@ export function createParticleSystems(): ParticleSystems {
         sparkPositions[i * 3 + 1] = -100;
         continue;
       }
-      s.vel.y -= 11.5 * dt;
+      s.vel.y -= 10.5 * dt;
       s.pos.addScaledVector(s.vel, dt);
       const fade = 1 - s.age / s.maxAge;
       sparkPositions[i * 3] = s.pos.x;
@@ -269,19 +238,18 @@ export function createParticleSystems(): ParticleSystems {
     posAttr.needsUpdate = true;
     colAttr.needsUpdate = true;
 
-    // Update drifting dust motes
     const dAttr = dustGeo.getAttribute('position') as THREE.BufferAttribute;
     for (let i = 0; i < DUST_COUNT; i++) {
       const ph = dustPhases[i] ?? 0;
       const bx = dustBase[i * 3] ?? 0;
-      const by = dustBase[i * 3 + 1] ?? 10;
+      const by = dustBase[i * 3 + 1] ?? 3;
       const bz = dustBase[i * 3 + 2] ?? 0;
-      dustPos[i * 3] = bx + Math.sin(time * 0.35 + ph) * 0.65;
-      dustPos[i * 3 + 1] = by + Math.cos(time * 0.28 + ph * 1.3) * 0.5;
-      dustPos[i * 3 + 2] = bz + Math.cos(time * 0.31 + ph * 0.8) * 0.65;
+      dustPos[i * 3] = bx + Math.sin(time * 0.3 + ph) * 0.5;
+      dustPos[i * 3 + 1] = by + Math.cos(time * 0.25 + ph * 1.3) * 0.35;
+      dustPos[i * 3 + 2] = bz + Math.cos(time * 0.28 + ph * 0.9) * 0.5;
     }
     dAttr.needsUpdate = true;
   };
 
-  return { group, emitSteam, emitSparks, update };
+  return { group, emitSteam, emitSparks, emitVictoryBurst, update };
 }

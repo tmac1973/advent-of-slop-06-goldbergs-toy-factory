@@ -1,177 +1,143 @@
 /**
- * Procedural Web Audio synthesizer for the Steampunk Cuckoo-Clock Tower.
- * Zero external audio assets — all chimes, steam hisses, domino clacks, and
- * bronze bell resonances are synthesized in real time.
+ * Procedural Web Audio synthesizer for Goldberg's Toy Factory Builder.
+ * Zero external audio assets — all tactile placement clicks, chimes, spring boings,
+ * steam boosts, elevator hisses, domino clacks, and victory fanfare are synthesized live.
  */
 
-// 14-note Victorian clockwork music-box melody in D harmonic minor
-const XYLO_FREQS = [
-  587.33, // D5
-  659.25, // E5
-  698.46, // F5
-  880.0, // A5
-  932.33, // Bb5
-  880.0, // A5
-  783.99, // G5
-  698.46, // F5
-  659.25, // E5
-  783.99, // G5
-  880.0, // A5
-  1108.73, // C#6
-  1174.66, // D6
-  1396.91, // F6
-];
+const CHIME_SCALE = [587.33, 659.25, 783.99, 880.0, 1046.5, 1174.66, 1318.51, 1567.98];
 
-export class SteampunkAudio {
+export class WorkshopAudio {
   private ctx: AudioContext | null = null;
   private master: GainNode | null = null;
   private noiseBuffer: AudioBuffer | null = null;
-  private enabled = false;
-  private tickTimer = 0;
-  private tickToggle = false;
+  private muted = false;
+  private unlocked = false;
 
-  public get isEnabled(): boolean {
-    return this.enabled;
+  public get isMuted(): boolean {
+    return this.muted;
   }
 
-  public unlock(): boolean {
+  public unlock(): void {
     if (!this.ctx) {
       const AudioCtor = window.AudioContext;
-      if (!AudioCtor) return false;
+      if (!AudioCtor) return;
       this.ctx = new AudioCtor();
       this.master = this.ctx.createGain();
-      this.master.gain.value = 0.55;
+      this.master.gain.value = this.muted ? 0.0001 : 0.52;
       this.master.connect(this.ctx.destination);
       this.noiseBuffer = this.createNoiseBuffer(this.ctx);
     }
     if (this.ctx.state === 'suspended') {
       void this.ctx.resume();
     }
-    this.enabled = true;
-    if (this.master) this.master.gain.setTargetAtTime(0.55, this.ctx.currentTime, 0.05);
-    return true;
+    this.unlocked = true;
   }
 
-  public toggle(): boolean {
-    if (!this.enabled) {
-      return this.unlock();
-    }
-    this.enabled = false;
+  public toggleMute(): boolean {
+    this.unlock();
+    this.muted = !this.muted;
     if (this.ctx && this.master) {
-      this.master.gain.setTargetAtTime(0.0001, this.ctx.currentTime, 0.05);
+      this.master.gain.setTargetAtTime(this.muted ? 0.0001 : 0.52, this.ctx.currentTime, 0.04);
     }
-    return false;
+    return this.muted;
   }
 
   private createNoiseBuffer(ctx: AudioContext): AudioBuffer {
-    const length = ctx.sampleRate * 1.5;
-    const buf = ctx.createBuffer(1, length, ctx.sampleRate);
+    const len = ctx.sampleRate * 1.2;
+    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
     const data = buf.getChannelData(0);
-    for (let i = 0; i < length; i++) {
-      data[i] = Math.random() * 2 - 1;
-    }
+    for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
     return buf;
   }
 
   private ready(): { ctx: AudioContext; out: GainNode } | null {
-    if (!this.enabled || !this.ctx || !this.master) return null;
+    if (this.muted || !this.unlocked || !this.ctx || !this.master) return null;
     if (this.ctx.state !== 'running') return null;
     return { ctx: this.ctx, out: this.master };
   }
 
-  /** Subtle steady clockwork escapement tick-tock. */
-  public updateAmbience(dt: number): void {
-    this.tickTimer += dt;
-    if (this.tickTimer < 0.5) return;
-    this.tickTimer -= 0.5;
-    this.tickToggle = !this.tickToggle;
-
+  /** Satisfying wooden-brass snap when placing a grid piece. */
+  public playPlace(): void {
     const r = this.ready();
     if (!r) return;
     const t = r.ctx.currentTime;
     const osc = r.ctx.createOscillator();
     const g = r.ctx.createGain();
     osc.type = 'triangle';
-    osc.frequency.setValueAtTime(this.tickToggle ? 1650 : 1280, t);
-    osc.frequency.exponentialRampToValueAtTime(320, t + 0.018);
-    g.gain.setValueAtTime(0.032, t);
-    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.025);
+    osc.frequency.setValueAtTime(340, t);
+    osc.frequency.exponentialRampToValueAtTime(620, t + 0.055);
+    g.gain.setValueAtTime(0.18, t);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.075);
     osc.connect(g).connect(r.out);
     osc.start(t);
-    osc.stop(t + 0.03);
+    osc.stop(t + 0.08);
   }
 
-  /** Classic wooden two-tone cuckoo pipe call ("Cuck-oo!"). */
-  public playCuckoo(): void {
-    const r = this.ready();
-    if (!r) return;
-    const now = r.ctx.currentTime;
-    const notes: Array<[number, number, number]> = [
-      [0.0, 698.46, 0.16], // F5
-      [0.24, 587.33, 0.28], // D5
-    ];
-    for (const [delay, freq, dur] of notes) {
-      const t = now + delay;
-      const osc = r.ctx.createOscillator();
-      const g = r.ctx.createGain();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(freq * 0.96, t);
-      osc.frequency.exponentialRampToValueAtTime(freq, t + 0.03);
-      g.gain.setValueAtTime(0.0001, t);
-      g.gain.linearRampToValueAtTime(0.24, t + 0.025);
-      g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-      osc.connect(g).connect(r.out);
-      osc.start(t);
-      osc.stop(t + dur + 0.02);
-    }
-  }
-
-  /** Crisp mahogany-and-copper domino knock. */
-  public playDomino(index: number): void {
-    const r = this.ready();
-    if (!r) return;
-    const t = r.ctx.currentTime;
-    const osc = r.ctx.createOscillator();
-    const g = r.ctx.createGain();
-    osc.type = 'triangle';
-    const base = 420 + index * 24 + (Math.random() - 0.5) * 30;
-    osc.frequency.setValueAtTime(base, t);
-    osc.frequency.exponentialRampToValueAtTime(base * 0.42, t + 0.045);
-    g.gain.setValueAtTime(0.16, t);
-    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.06);
-    osc.connect(g).connect(r.out);
-    osc.start(t);
-    osc.stop(t + 0.07);
-  }
-
-  /** Springy copper drum trampoline bounce. */
-  public playDrumBounce(): void {
+  /** Soft descending pop when removing a piece. */
+  public playRemove(): void {
     const r = this.ready();
     if (!r) return;
     const t = r.ctx.currentTime;
     const osc = r.ctx.createOscillator();
     const g = r.ctx.createGain();
     osc.type = 'sine';
-    osc.frequency.setValueAtTime(195, t);
-    osc.frequency.exponentialRampToValueAtTime(110, t + 0.24);
-    g.gain.setValueAtTime(0.32, t);
-    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.28);
+    osc.frequency.setValueAtTime(420, t);
+    osc.frequency.exponentialRampToValueAtTime(190, t + 0.07);
+    g.gain.setValueAtTime(0.14, t);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.085);
     osc.connect(g).connect(r.out);
     osc.start(t);
-    osc.stop(t + 0.3);
+    osc.stop(t + 0.09);
   }
 
-  /** Tuned shimmering brass xylophone chime. */
-  public playXylophone(noteIndex: number): void {
+  /** Crisp brass ratchet tick on rotation or floor change. */
+  public playTick(pitch = 780): void {
     const r = this.ready();
     if (!r) return;
     const t = r.ctx.currentTime;
-    const freq = XYLO_FREQS[noteIndex % XYLO_FREQS.length] ?? 880;
+    const osc = r.ctx.createOscillator();
+    const g = r.ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(pitch, t);
+    osc.frequency.exponentialRampToValueAtTime(pitch * 0.55, t + 0.03);
+    g.gain.setValueAtTime(0.1, t);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.04);
+    osc.connect(g).connect(r.out);
+    osc.start(t);
+    osc.stop(t + 0.045);
+  }
 
+  /** Cuckoo-style start release chime. */
+  public playRelease(): void {
+    const r = this.ready();
+    if (!r) return;
+    const now = r.ctx.currentTime;
+    for (const [delay, freq] of [
+      [0, 587.33],
+      [0.11, 880.0],
+    ] as const) {
+      const t = now + delay;
+      const osc = r.ctx.createOscillator();
+      const g = r.ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, t);
+      g.gain.setValueAtTime(0.18, t);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.22);
+      osc.connect(g).connect(r.out);
+      osc.start(t);
+      osc.stop(t + 0.24);
+    }
+  }
+
+  /** Shimmering brass xylophone note. */
+  public playChime(index: number): void {
+    const r = this.ready();
+    if (!r) return;
+    const t = r.ctx.currentTime;
+    const freq = CHIME_SCALE[index % CHIME_SCALE.length] ?? 880;
     for (const [mult, amp, decay] of [
-      [1, 0.22, 0.72],
-      [2.76, 0.07, 0.26],
-      [5.4, 0.03, 0.14],
+      [1, 0.2, 0.65],
+      [2.76, 0.06, 0.24],
     ] as const) {
       const osc = r.ctx.createOscillator();
       const g = r.ctx.createGain();
@@ -185,64 +151,26 @@ export class SteampunkAudio {
     }
   }
 
-  /** Bubbly steam hiss + shimmering alchemical splash. */
-  public playCauldronSplash(): void {
-    this.playSteamHiss(0.65, 1100, 0.22);
-    const r = this.ready();
-    if (!r) return;
-    const now = r.ctx.currentTime;
-    for (const [i, freq] of [587.33, 739.99, 880, 1174.66].entries()) {
-      const t = now + i * 0.055;
-      const osc = r.ctx.createOscillator();
-      const g = r.ctx.createGain();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(freq, t);
-      g.gain.setValueAtTime(0.11, t);
-      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.45);
-      osc.connect(g).connect(r.out);
-      osc.start(t);
-      osc.stop(t + 0.48);
-    }
-  }
-
-  /** Bright metallic Plinko brass cog ping. */
-  public playPlinkoPing(): void {
-    const r = this.ready();
-    if (!r) return;
-    const t = r.ctx.currentTime;
-    const pitches = [1046.5, 1174.66, 1318.5, 1567.98, 1760];
-    const freq = pitches[Math.floor(Math.random() * pitches.length)] ?? 1174.66;
-    const osc = r.ctx.createOscillator();
-    const g = r.ctx.createGain();
-    osc.type = 'triangle';
-    osc.frequency.setValueAtTime(freq, t);
-    g.gain.setValueAtTime(0.15, t);
-    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.24);
-    osc.connect(g).connect(r.out);
-    osc.start(t);
-    osc.stop(t + 0.26);
-  }
-
-  /** Heavy pneumatic steam-press slam + steam exhaust hiss. */
-  public playSteamPress(): void {
-    this.playSteamHiss(0.55, 2200, 0.24);
+  /** Coiled brass spring trampoline BOING! */
+  public playSpringBoing(): void {
     const r = this.ready();
     if (!r) return;
     const t = r.ctx.currentTime;
     const osc = r.ctx.createOscillator();
     const g = r.ctx.createGain();
-    osc.type = 'sawtooth';
-    osc.frequency.setValueAtTime(140, t);
-    osc.frequency.exponentialRampToValueAtTime(42, t + 0.16);
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(175, t);
+    osc.frequency.exponentialRampToValueAtTime(520, t + 0.14);
+    osc.frequency.exponentialRampToValueAtTime(280, t + 0.32);
     g.gain.setValueAtTime(0.28, t);
-    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.22);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.36);
     osc.connect(g).connect(r.out);
     osc.start(t);
-    osc.stop(t + 0.24);
+    osc.stop(t + 0.38);
   }
 
-  /** Filtered white-noise steam burst. */
-  public playSteamHiss(duration = 0.5, centerFreq = 1800, volume = 0.18): void {
+  /** Filtered steam puff hiss for Booster & Steam Lift. */
+  public playSteamHiss(duration = 0.42, centerFreq = 1900, volume = 0.2): void {
     const r = this.ready();
     if (!r || !this.noiseBuffer) return;
     const t = r.ctx.currentTime;
@@ -253,11 +181,11 @@ export class SteampunkAudio {
     filter.type = 'bandpass';
     filter.frequency.setValueAtTime(centerFreq, t);
     filter.frequency.exponentialRampToValueAtTime(centerFreq * 0.45, t + duration);
-    filter.Q.value = 1.4;
+    filter.Q.value = 1.3;
 
     const g = r.ctx.createGain();
     g.gain.setValueAtTime(0.001, t);
-    g.gain.linearRampToValueAtTime(volume, t + 0.04);
+    g.gain.linearRampToValueAtTime(volume, t + 0.035);
     g.gain.exponentialRampToValueAtTime(0.0001, t + duration);
 
     src.connect(filter).connect(g).connect(r.out);
@@ -265,48 +193,110 @@ export class SteampunkAudio {
     src.stop(t + duration + 0.04);
   }
 
-  /** Rich resonant inharmonic bronze tower bell BONG! */
-  public playGrandBell(): void {
-    const r = this.ready();
-    if (!r) return;
-    const t = r.ctx.currentTime;
-    const base = 220; // A3 deep bronze tower bell
-    // Classic bell partial ratios (hum, prime, minor third, fifth, nominal, superquint)
-    const partials: Array<[number, number, number]> = [
-      [0.5, 0.24, 3.6],
-      [1.0, 0.3, 3.0],
-      [1.183, 0.18, 2.5],
-      [1.506, 0.12, 1.9],
-      [2.0, 0.16, 1.6],
-      [2.756, 0.08, 1.1],
-    ];
-    for (const [ratio, amp, decay] of partials) {
-      const osc = r.ctx.createOscillator();
-      const g = r.ctx.createGain();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(base * ratio, t);
-      g.gain.setValueAtTime(amp, t);
-      g.gain.exponentialRampToValueAtTime(0.0001, t + decay);
-      osc.connect(g).connect(r.out);
-      osc.start(t);
-      osc.stop(t + decay + 0.05);
-    }
-  }
-
-  /** Gentle mechanical brass hoist ratchet click. */
-  public playHoistClick(): void {
+  /** Ascending pneumatic slide whistle for Steam Lift. */
+  public playLiftUp(): void {
+    this.playSteamHiss(0.65, 1600, 0.18);
     const r = this.ready();
     if (!r) return;
     const t = r.ctx.currentTime;
     const osc = r.ctx.createOscillator();
     const g = r.ctx.createGain();
-    osc.type = 'square';
-    osc.frequency.setValueAtTime(920, t);
-    osc.frequency.exponentialRampToValueAtTime(480, t + 0.02);
-    g.gain.setValueAtTime(0.045, t);
-    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.028);
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(240, t);
+    osc.frequency.exponentialRampToValueAtTime(720, t + 0.65);
+    g.gain.setValueAtTime(0.12, t);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.72);
     osc.connect(g).connect(r.out);
     osc.start(t);
-    osc.stop(t + 0.035);
+    osc.stop(t + 0.75);
+  }
+
+  /** Descending musical spiral glide for Corkscrew Drop. */
+  public playCorkscrew(): void {
+    const r = this.ready();
+    if (!r) return;
+    const t = r.ctx.currentTime;
+    const osc = r.ctx.createOscillator();
+    const g = r.ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(780, t);
+    osc.frequency.exponentialRampToValueAtTime(290, t + 0.7);
+    g.gain.setValueAtTime(0.14, t);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.75);
+    osc.connect(g).connect(r.out);
+    osc.start(t);
+    osc.stop(t + 0.78);
+  }
+
+  /** Crisp mahogany-and-copper domino knock. */
+  public playDomino(step: number): void {
+    const r = this.ready();
+    if (!r) return;
+    const t = r.ctx.currentTime;
+    const osc = r.ctx.createOscillator();
+    const g = r.ctx.createGain();
+    osc.type = 'triangle';
+    const base = 440 + step * 55;
+    osc.frequency.setValueAtTime(base, t);
+    osc.frequency.exponentialRampToValueAtTime(base * 0.4, t + 0.04);
+    g.gain.setValueAtTime(0.17, t);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.055);
+    osc.connect(g).connect(r.out);
+    osc.start(t);
+    osc.stop(t + 0.06);
+  }
+
+  /** Snappy brass cog bumper ping. */
+  public playBumperPing(): void {
+    const r = this.ready();
+    if (!r) return;
+    const t = r.ctx.currentTime;
+    const osc = r.ctx.createOscillator();
+    const g = r.ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(1174.66, t);
+    osc.frequency.exponentialRampToValueAtTime(1567.98, t + 0.04);
+    g.gain.setValueAtTime(0.18, t);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.24);
+    osc.connect(g).connect(r.out);
+    osc.start(t);
+    osc.stop(t + 0.26);
+  }
+
+  /** Joyful bronze victory bell + toy-box music-box chord! */
+  public playVictoryBell(): void {
+    const r = this.ready();
+    if (!r) return;
+    const now = r.ctx.currentTime;
+    // Resonant bronze bell partials
+    for (const [ratio, amp, decay] of [
+      [1.0, 0.24, 2.2],
+      [1.5, 0.14, 1.5],
+      [2.0, 0.16, 1.3],
+      [2.756, 0.08, 0.9],
+    ] as const) {
+      const osc = r.ctx.createOscillator();
+      const g = r.ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(440 * ratio, now);
+      g.gain.setValueAtTime(amp, now);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + decay);
+      osc.connect(g).connect(r.out);
+      osc.start(now);
+      osc.stop(now + decay + 0.05);
+    }
+    // Sparkly celebratory arpeggio
+    for (const [i, freq] of [587.33, 739.99, 880, 1174.66].entries()) {
+      const t = now + 0.09 * i;
+      const osc = r.ctx.createOscillator();
+      const g = r.ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, t);
+      g.gain.setValueAtTime(0.14, t);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.55);
+      osc.connect(g).connect(r.out);
+      osc.start(t);
+      osc.stop(t + 0.58);
+    }
   }
 }

@@ -1,141 +1,339 @@
 import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import * as CANNON from 'cannon-es';
-import { createSteampunkMaterials } from './textures';
-import { buildSteampunkTower } from './tower';
 import {
-  TOY_RADIUS,
-  buildTrackAndPhysics,
-  findClosestTrackS,
-  getStageAtS,
-  sampleTrack,
-} from './track';
-import { createClockworkToy } from './toy';
+  CELL,
+  DECK_THICK,
+  LEVEL_H,
+  MARBLE_RADIUS,
+  MAX_LEVELS,
+  PIECE_CATALOG,
+  PIECE_DEF_MAP,
+  cellKey,
+  gridToWorld,
+  inBounds,
+  rotToDir,
+  rotToRight,
+  rotToYaw,
+  worldToGridXZ,
+} from './grid';
+import type { PieceType, PlacedPiece, Rotation } from './grid';
+import { createWorkshopMaterials } from './textures';
+import { buildWorkshopArena } from './workshop';
+import {
+  GRAVITY_Y,
+  SPRING_FWD_SPEED,
+  SPRING_UP_SPEED,
+  buildGhostVisual,
+  instantiatePiece,
+  resetPieceRuntime,
+  updatePieceRuntime,
+} from './pieces';
+import type { PieceRuntime } from './pieces';
+import { LEVELS, createPlacedPiece } from './levels';
+import type { LevelDef } from './levels';
 import { createParticleSystems } from './particles';
-import { ThirdPersonCamera } from './camera';
-import type { CameraMode } from './camera';
-import { SteampunkAudio } from './audio';
+import { WorkshopAudio } from './audio';
 
 // ============================================================================
-// MINIMAL ATMOSPHERIC DIORAMA STYLES & HUD (non-interactive kinetic showcase)
+// STYLES & DOM LAYOUT
 // ============================================================================
-const styleEl = document.createElement('style');
-styleEl.textContent = `
+const style = document.createElement('style');
+style.textContent = `
   *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
   html, body, #app {
     width: 100%;
     height: 100%;
     overflow: hidden;
-    background: #09080c;
-    font-family: Georgia, "Times New Roman", serif;
+    background: #120f15;
+    font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    color: #f6e6c8;
     user-select: none;
   }
-  canvas {
-    display: block;
-    width: 100%;
-    height: 100%;
+  canvas { display: block; width: 100%; height: 100%; cursor: crosshair; }
+
+  .ui-panel {
+    background: rgba(20, 15, 13, 0.82);
+    border: 1px solid rgba(226, 174, 74, 0.36);
+    backdrop-filter: blur(8px);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.48);
   }
-  .hud-caption {
+
+  /* Top-left Level Bar */
+  .top-left {
     position: fixed;
-    left: 1.35rem;
-    bottom: 1.25rem;
-    z-index: 10;
-    pointer-events: none;
-    color: rgba(246, 224, 178, 0.88);
-    text-shadow: 0 2px 12px rgba(0, 0, 0, 0.9);
+    top: 0.7rem;
+    left: 0.75rem;
+    z-index: 20;
     display: flex;
     flex-direction: column;
-    gap: 0.18rem;
+    gap: 0.35rem;
+    max-width: calc(100vw - 360px);
   }
-  .hud-title {
-    font-size: 0.72rem;
-    letter-spacing: 0.22em;
-    text-transform: uppercase;
-    color: rgba(226, 171, 68, 0.82);
-  }
-  .hud-stage {
-    font-size: 1.2rem;
-    font-weight: 600;
-    letter-spacing: 0.03em;
-    transition: opacity 0.35s ease;
-  }
-  .hud-sub {
-    font-size: 0.82rem;
-    font-style: italic;
-    color: rgba(218, 198, 162, 0.68);
-  }
-  .hud-audio {
-    position: fixed;
-    right: 1.35rem;
-    bottom: 1.25rem;
-    z-index: 10;
-    display: inline-flex;
+  .brand-row {
+    display: flex;
     align-items: center;
-    gap: 0.45rem;
-    padding: 0.42rem 0.78rem;
-    border-radius: 999px;
-    border: 1px solid rgba(226, 171, 68, 0.38);
-    background: rgba(18, 13, 10, 0.62);
-    backdrop-filter: blur(6px);
-    color: rgba(244, 219, 168, 0.9);
-    font: 500 0.75rem/1 system-ui, -apple-system, sans-serif;
-    letter-spacing: 0.05em;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+  }
+  .brand-title {
+    font-family: Georgia, serif;
+    font-size: 0.95rem;
+    font-weight: 700;
+    color: #f3c460;
+    letter-spacing: 0.04em;
+    padding: 0.3rem 0.65rem;
+    border-radius: 8px;
+  }
+  .level-tabs {
+    display: flex;
+    gap: 0.3rem;
+    flex-wrap: wrap;
+  }
+  .tab-btn {
+    border: 1px solid rgba(226, 174, 74, 0.3);
+    background: rgba(24, 17, 14, 0.78);
+    color: #e6d3b1;
+    padding: 0.3rem 0.62rem;
+    border-radius: 7px;
+    font-size: 0.75rem;
+    font-weight: 600;
     cursor: pointer;
-    transition: background 0.2s ease, border-color 0.2s ease, transform 0.15s ease;
+    transition: all 0.15s ease;
   }
-  .hud-audio:hover {
-    background: rgba(42, 28, 16, 0.82);
-    border-color: rgba(244, 196, 92, 0.75);
+  .tab-btn:hover { border-color: #f3c460; color: #fff4dd; }
+  .tab-btn.active {
+    background: linear-gradient(180deg, #d69d36, #9e6b1d);
+    color: #16100a;
+    border-color: #ffde8a;
   }
-  .hud-audio:active {
-    transform: scale(0.96);
+  .level-tagline {
+    font-size: 0.76rem;
+    color: rgba(242, 224, 190, 0.86);
+    text-shadow: 0 1px 6px rgba(0, 0, 0, 0.9);
+    padding-left: 0.2rem;
   }
-  .hud-audio svg {
-    width: 0.95rem;
-    height: 0.95rem;
-    fill: currentColor;
+
+  /* Left Vertical Floor Selector */
+  .floor-rail {
+    position: fixed;
+    left: 0.75rem;
+    top: 50%;
+    transform: translateY(-50%);
+    z-index: 20;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.25rem;
+    padding: 0.45rem 0.38rem;
+    border-radius: 11px;
   }
+  .floor-label {
+    font-size: 0.62rem;
+    text-transform: uppercase;
+    letter-spacing: 0.12em;
+    color: #d9ac55;
+    margin-bottom: 0.1rem;
+  }
+  .floor-btn {
+    width: 2.35rem;
+    height: 1.75rem;
+    border-radius: 6px;
+    border: 1px solid rgba(226, 174, 74, 0.26);
+    background: rgba(34, 24, 19, 0.75);
+    color: #dcc6a0;
+    font-size: 0.74rem;
+    font-weight: 700;
+    cursor: pointer;
+    transition: all 0.15s ease;
+  }
+  .floor-btn:hover { border-color: #f4c868; color: #fff; }
+  .floor-btn.active {
+    background: linear-gradient(180deg, #e5b24c, #aa7422);
+    color: #171009;
+    border-color: #ffe399;
+    box-shadow: 0 0 12px rgba(240, 186, 72, 0.45);
+  }
+  .floor-keys {
+    font-size: 0.6rem;
+    color: rgba(220, 198, 160, 0.65);
+    margin-top: 0.1rem;
+  }
+
+  /* Right Action Cluster (positioned neatly under the top-right Advent Badge) */
+  .right-actions {
+    position: fixed;
+    top: 2.7rem;
+    right: 0.75rem;
+    z-index: 20;
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+    align-items: stretch;
+    width: 146px;
+  }
+  .action-btn {
+    border: 1px solid rgba(226, 174, 74, 0.36);
+    background: rgba(24, 18, 15, 0.84);
+    color: #f4e2c2;
+    padding: 0.46rem 0.65rem;
+    border-radius: 8px;
+    font-size: 0.76rem;
+    font-weight: 600;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.35rem;
+    transition: all 0.15s ease;
+  }
+  .action-btn:hover { border-color: #f6c968; background: rgba(45, 32, 22, 0.9); }
+  .action-btn.primary {
+    background: linear-gradient(180deg, #27b46a, #177b47);
+    border-color: #6ef5ae;
+    color: #071f12;
+    font-weight: 800;
+    font-size: 0.82rem;
+    padding: 0.56rem 0.7rem;
+    box-shadow: 0 4px 16px rgba(34, 190, 108, 0.35);
+  }
+  .action-btn.primary:hover { filter: brightness(1.08); }
+  .action-btn.running {
+    background: linear-gradient(180deg, #d84b3a, #96261b);
+    border-color: #ff9c8e;
+    color: #fff3f0;
+  }
+  .action-btn.toggled {
+    background: rgba(226, 171, 62, 0.25);
+    border-color: #ffd573;
+    color: #ffe8ad;
+  }
+  .kbd {
+    font-size: 0.64rem;
+    padding: 0.08rem 0.32rem;
+    border-radius: 4px;
+    background: rgba(0, 0, 0, 0.35);
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    color: inherit;
+    opacity: 0.85;
+  }
+
+  /* Bottom Piece Palette Dock */
+  .palette-wrap {
+    position: fixed;
+    left: 50%;
+    bottom: 0.65rem;
+    transform: translateX(-50%);
+    z-index: 20;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.3rem;
+    max-width: calc(100vw - 1.5rem);
+  }
+  .palette-info {
+    font-size: 0.72rem;
+    color: rgba(244, 224, 185, 0.88);
+    background: rgba(16, 12, 10, 0.76);
+    padding: 0.22rem 0.7rem;
+    border-radius: 999px;
+    border: 1px solid rgba(226, 174, 74, 0.25);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 92vw;
+  }
+  .palette-dock {
+    display: flex;
+    align-items: stretch;
+    gap: 0.32rem;
+    padding: 0.38rem 0.45rem;
+    border-radius: 12px;
+    overflow-x: auto;
+    max-width: 96vw;
+  }
+  .piece-btn {
+    flex: 0 0 auto;
+    min-width: 66px;
+    padding: 0.34rem 0.42rem;
+    border-radius: 8px;
+    border: 1px solid rgba(226, 174, 74, 0.26);
+    background: rgba(34, 25, 20, 0.85);
+    color: #ebd7b3;
+    cursor: pointer;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.14rem;
+    transition: all 0.14s ease;
+  }
+  .piece-btn:hover {
+    border-color: #f6c968;
+    transform: translateY(-2px);
+    background: rgba(54, 38, 26, 0.92);
+  }
+  .piece-btn.active {
+    background: linear-gradient(180deg, #e5b24c, #a46e1e);
+    color: #160f09;
+    border-color: #ffe8a3;
+    box-shadow: 0 0 14px rgba(238, 182, 68, 0.42);
+  }
+  .piece-btn:disabled {
+    opacity: 0.36;
+    cursor: not-allowed;
+    transform: none;
+  }
+  .piece-icon {
+    font-size: 1.05rem;
+    line-height: 1.1;
+    font-weight: 700;
+  }
+  .piece-name {
+    font-size: 0.64rem;
+    font-weight: 700;
+    white-space: nowrap;
+  }
+
+  /* Victory & Status Banner */
+  .banner {
+    position: fixed;
+    top: 4.9rem;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 30;
+    padding: 0.75rem 1.25rem;
+    border-radius: 12px;
+    display: none;
+    align-items: center;
+    gap: 0.85rem;
+  }
+  .banner.show { display: flex; }
+  .banner.victory {
+    background: rgba(16, 42, 27, 0.92);
+    border: 1px solid #62f2a2;
+    box-shadow: 0 10px 32px rgba(0, 0, 0, 0.55);
+  }
+  .banner.warn {
+    background: rgba(48, 22, 18, 0.9);
+    border: 1px solid #f08a65;
+  }
+  .banner-text {
+    display: flex;
+    flex-direction: column;
+    gap: 0.12rem;
+  }
+  .banner-title { font-family: Georgia, serif; font-size: 1rem; font-weight: 700; color: #ffe38f; }
+  .banner-sub { font-size: 0.75rem; color: #e2d5be; }
 `;
-document.head.appendChild(styleEl);
+document.head.appendChild(style);
 
 const app = document.querySelector<HTMLElement>('#app');
 if (!app) throw new Error('Missing #app in index.html');
 app.textContent = '';
 
-// Minimal atmospheric bottom-left stage caption
-const captionEl = document.createElement('div');
-captionEl.className = 'hud-caption';
-captionEl.innerHTML = `
-  <div class="hud-title">Goldberg’s Clockwork Toy Tower</div>
-  <div class="hud-stage" id="hud-stage">Cuckoo Summit</div>
-  <div class="hud-sub" id="hud-sub">Brass Launch Chute</div>
-`;
-app.appendChild(captionEl);
-const stageTitleEl = captionEl.querySelector<HTMLElement>('#hud-stage');
-const stageSubEl = captionEl.querySelector<HTMLElement>('#hud-sub');
-
-// Discreet brass audio toggle pill
-const audio = new SteampunkAudio();
-const audioBtn = document.createElement('button');
-audioBtn.type = 'button';
-audioBtn.className = 'hud-audio';
-audioBtn.setAttribute('aria-label', 'Toggle clockwork sound');
-const ICON_MUTED = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16.5 12c0-1.77-1.02-3.29-2.5-4.03v2.21l2.45 2.45c.03-.2.05-.41.05-.63zm2.5 0c0 .94-.2 1.82-.54 2.64l1.51 1.51A8.796 8.796 0 0 0 21 12c0-4.28-2.99-7.86-7-8.77v2.06c2.89.86 5 3.54 5 6.71zM4.27 3 3 4.27 7.73 9H3v6h4l5 5v-6.73l4.25 4.25c-.67.52-1.42.93-2.25 1.18v2.06a8.99 8.99 0 0 0 3.69-1.81L19.73 21 21 19.73l-9-9L4.27 3zM12 4 9.91 6.09 12 8.18V4z"/></svg><span>Sound Off</span>`;
-const ICON_ON = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z"/></svg><span>Sound On</span>`;
-audioBtn.innerHTML = ICON_MUTED;
-app.appendChild(audioBtn);
-
-const updateAudioBtn = (): void => {
-  audioBtn.innerHTML = audio.isEnabled ? ICON_ON : ICON_MUTED;
-};
-audioBtn.addEventListener('click', (e) => {
-  e.stopPropagation();
-  audio.toggle();
-  updateAudioBtn();
-});
-
 // ============================================================================
-// THREE.JS RENDERER, SCENE, LIGHTING & ENVIRONMENT
+// THREE.JS RENDERER, SCENE, LIGHTING & ORBIT CONTROLS
 // ============================================================================
 const renderer = new THREE.WebGLRenderer({
   antialias: true,
@@ -147,621 +345,1235 @@ renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.14;
+renderer.toneMappingExposure = 1.15;
 app.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x090a10);
-scene.fog = new THREE.FogExp2(0x0b0b12, 0.022);
+scene.background = new THREE.Color(0x141219);
+scene.fog = new THREE.FogExp2(0x141219, 0.014);
 
-// Subtle PBR environment reflection map so brass & copper glint realistically
 const pmrem = new THREE.PMREMGenerator(renderer);
-const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-scene.environment = envTex;
-scene.environmentIntensity = 0.42;
+scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+scene.environmentIntensity = 0.52;
 
-// Moody steampunk lighting: cool midnight-blue moonlight vs warm brass lantern glow
-const hemiLight = new THREE.HemisphereLight(0x476599, 0x3b1f0d, 0.85);
-scene.add(hemiLight);
+// Warm toy-workshop illumination + cool blue moonlight fill
+scene.add(new THREE.HemisphereLight(0x9ec0f5, 0x5c361d, 0.95));
 
-const moonDirLight = new THREE.DirectionalLight(0x7ca7e8, 1.35);
-moonDirLight.position.set(16, 36, 14);
-moonDirLight.castShadow = true;
-moonDirLight.shadow.mapSize.set(2048, 2048);
-moonDirLight.shadow.camera.near = 4;
-moonDirLight.shadow.camera.far = 70;
-moonDirLight.shadow.camera.left = -16;
-moonDirLight.shadow.camera.right = 16;
-moonDirLight.shadow.camera.top = 24;
-moonDirLight.shadow.camera.bottom = -18;
-moonDirLight.shadow.bias = -0.0005;
-scene.add(moonDirLight);
+const keyLight = new THREE.DirectionalLight(0xffe1b0, 1.9);
+keyLight.position.set(12, 22, 14);
+keyLight.castShadow = true;
+keyLight.shadow.mapSize.set(2048, 2048);
+keyLight.shadow.camera.near = 2;
+keyLight.shadow.camera.far = 52;
+keyLight.shadow.camera.left = -14;
+keyLight.shadow.camera.right = 14;
+keyLight.shadow.camera.top = 14;
+keyLight.shadow.camera.bottom = -14;
+keyLight.shadow.bias = -0.0005;
+scene.add(keyLight);
 
-const warmRimLight = new THREE.DirectionalLight(0xffa042, 0.95);
-warmRimLight.position.set(-14, 16, -15);
-scene.add(warmRimLight);
+const rimLight = new THREE.DirectionalLight(0x7ca7eb, 0.95);
+rimLight.position.set(-14, 14, -12);
+scene.add(rimLight);
+
+const warmGlow = new THREE.PointLight(0xffa43c, 28, 30, 1.4);
+warmGlow.position.set(0, 8, 0);
+scene.add(warmGlow);
+
+const camera = new THREE.PerspectiveCamera(44, window.innerWidth / window.innerHeight, 0.15, 120);
+camera.position.set(13.5, 13.5, 15.5);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.dampingFactor = 0.08;
+controls.maxPolarAngle = Math.PI * 0.475;
+controls.minDistance = 4.5;
+controls.maxDistance = 30;
+controls.target.set(0, 1.4, 0);
+controls.mouseButtons = {
+  LEFT: THREE.MOUSE.ROTATE,
+  MIDDLE: THREE.MOUSE.DOLLY,
+  RIGHT: THREE.MOUSE.PAN,
+};
 
 // ============================================================================
-// BUILD TOWER, PHYSICS WORLD, TRACK, TOY, PARTICLES & CAMERA
+// CORE ENGINE OBJECTS (WORKSHOP, PHYSICS, PARTICLES, AUDIO, MARBLE)
 // ============================================================================
-const mats = createSteampunkMaterials();
-const tower = buildSteampunkTower(mats);
-scene.add(tower.group);
+const mats = createWorkshopMaterials();
+const workshop = buildWorkshopArena(mats);
+scene.add(workshop.group);
+
+const particles = createParticleSystems();
+scene.add(particles.group);
+
+const audio = new WorkshopAudio();
 
 const world = new CANNON.World({
-  gravity: new CANNON.Vec3(0, -13.5, 0),
+  gravity: new CANNON.Vec3(0, GRAVITY_Y, 0),
 });
 world.broadphase = new CANNON.SAPBroadphase(world);
 world.allowSleep = false;
 
-const toyPhysMat = new CANNON.Material('toy');
+const marblePhysMat = new CANNON.Material('marble');
 const trackPhysMat = new CANNON.Material('track');
 const bouncyPhysMat = new CANNON.Material('bouncy');
 const dominoPhysMat = new CANNON.Material('domino');
 
 world.addContactMaterial(
-  new CANNON.ContactMaterial(toyPhysMat, trackPhysMat, {
-    friction: 0.22,
-    restitution: 0.28,
+  new CANNON.ContactMaterial(marblePhysMat, trackPhysMat, {
+    friction: 0.18,
+    restitution: 0.22,
   }),
 );
 world.addContactMaterial(
-  new CANNON.ContactMaterial(toyPhysMat, bouncyPhysMat, {
-    friction: 0.12,
-    restitution: 0.78,
+  new CANNON.ContactMaterial(marblePhysMat, bouncyPhysMat, {
+    friction: 0.08,
+    restitution: 0.85,
   }),
 );
 world.addContactMaterial(
-  new CANNON.ContactMaterial(toyPhysMat, dominoPhysMat, {
-    friction: 0.3,
-    restitution: 0.25,
+  new CANNON.ContactMaterial(marblePhysMat, dominoPhysMat, {
+    friction: 0.06,
+    restitution: 0.02,
   }),
 );
 world.addContactMaterial(
   new CANNON.ContactMaterial(dominoPhysMat, trackPhysMat, {
-    friction: 0.48,
+    friction: 0.5,
     restitution: 0.08,
   }),
 );
-world.addContactMaterial(
-  new CANNON.ContactMaterial(dominoPhysMat, dominoPhysMat, {
-    friction: 0.28,
-    restitution: 0.22,
-  }),
+
+// Solid workbench tabletop floor collider (so marbles falling off low tracks bounce on the table first!)
+const tableBody = new CANNON.Body({
+  mass: 0,
+  material: trackPhysMat,
+  position: new CANNON.Vec3(0, -0.275, 0),
+});
+tableBody.addShape(new CANNON.Box(new CANNON.Vec3(8.5, 0.275, 8.5)));
+world.addBody(tableBody);
+
+// The Crimson-and-Brass Clockwork Toy Marble
+const marbleGroup = new THREE.Group();
+const marbleSphere = new THREE.Mesh(
+  new THREE.SphereGeometry(MARBLE_RADIUS, 26, 22),
+  mats.crimsonEnamel,
 );
+marbleSphere.castShadow = true;
+marbleGroup.add(marbleSphere);
 
-const track = buildTrackAndPhysics(world, mats, {
-  track: trackPhysMat,
-  bouncy: bouncyPhysMat,
-  domino: dominoPhysMat,
+const marbleBand = new THREE.Mesh(
+  new THREE.TorusGeometry(MARBLE_RADIUS + 0.005, 0.025, 8, 24),
+  mats.brightBrass,
+);
+marbleBand.rotation.x = Math.PI / 2;
+marbleGroup.add(marbleBand);
+
+const marbleBand2 = new THREE.Mesh(
+  new THREE.TorusGeometry(MARBLE_RADIUS + 0.005, 0.02, 8, 24),
+  mats.brass,
+);
+marbleGroup.add(marbleBand2);
+
+const marbleLight = new THREE.PointLight(0xffcb66, 5.5, 5.5, 1.8);
+marbleLight.position.set(0, 0.35, 0);
+marbleGroup.add(marbleLight);
+marbleGroup.visible = false;
+scene.add(marbleGroup);
+
+const marbleBody = new CANNON.Body({
+  mass: 1.4,
+  material: marblePhysMat,
+  shape: new CANNON.Sphere(MARBLE_RADIUS),
+  linearDamping: 0.03,
+  angularDamping: 0.05,
 });
-scene.add(track.group);
+marbleBody.type = CANNON.Body.KINEMATIC;
+marbleBody.position.set(0, -20, 0);
+world.addBody(marbleBody);
 
-const toy = createClockworkToy(mats);
-scene.add(toy.root);
+// Container for all placed piece 3D groups + spent relay marbles
+const piecesGroup = new THREE.Group();
+scene.add(piecesGroup);
 
-const particles = createParticleSystems();
-scene.add(particles.group);
+const spentMarblesGroup = new THREE.Group();
+scene.add(spentMarblesGroup);
 
-const thirdPersonCam = new ThirdPersonCamera(window.innerWidth / window.innerHeight);
-
-// Real rigid-body sphere for the active rolling Toy Core
-const toyBody = new CANNON.Body({
-  mass: 2.6,
-  material: toyPhysMat,
-  shape: new CANNON.Sphere(TOY_RADIUS),
-  linearDamping: 0.06,
-  angularDamping: 0.08,
-});
-world.addBody(toyBody);
-
-// Map bumper body IDs for real cannon-es collision detection in Plinko gallery
-const bumperByBodyId = new Map<number, (typeof track.plinkoBumpers)[number]>();
-for (const b of track.plinkoBumpers) {
-  bumperByBodyId.set(b.body.id, b);
+function spawnSpentMarbleAt(pos: THREE.Vector3, quat: THREE.Quaternion): void {
+  const clone = new THREE.Group();
+  clone.position.copy(pos);
+  clone.quaternion.copy(quat);
+  const s = new THREE.Mesh(new THREE.SphereGeometry(MARBLE_RADIUS, 20, 16), mats.crimsonEnamel);
+  s.castShadow = true;
+  clone.add(s);
+  const b = new THREE.Mesh(
+    new THREE.TorusGeometry(MARBLE_RADIUS + 0.005, 0.024, 8, 20),
+    mats.brightBrass,
+  );
+  b.rotation.x = Math.PI / 2;
+  clone.add(b);
+  spentMarblesGroup.add(clone);
 }
 
+// ============================================================================
+// GAME & EDITOR STATE
+// ============================================================================
+type SimMode = 'build' | 'running' | 'victory' | 'failed';
+
+interface KinematicRide {
+  kind: 'lift' | 'corkscrew' | 'domino_relay';
+  rt: PieceRuntime;
+  elapsed: number;
+  duration: number;
+}
+
+let simMode: SimMode = 'build';
+let currentLevel: LevelDef = LEVELS[0]!;
+let activeFloor = 1; // 0..5 (displayed Floor 1..6)
+let selectedTool: PieceType | 'erase' = 'straight';
+let selectedRot: Rotation = 3; // Facing +X by default
+let followCam = true;
 let simTime = 0;
-toyBody.addEventListener('collide', (ev: { body: CANNON.Body }) => {
-  const bumper = bumperByBodyId.get(ev.body.id);
-  if (!bumper) return;
-  if (simTime - bumper.lastHitTime < 0.14) return;
-  bumper.lastHitTime = simTime;
-  bumper.glow = 1.0;
+let airborneUntil = 0;
+let activeRide: KinematicRide | null = null;
+let hoverCell: { gx: number; gz: number } | null = null;
+let ghostObj: THREE.Group | null = null;
+let ghostKey = '';
 
-  // Lively pinball pop impulse away from bumper + forward bias along the track
-  const away = new THREE.Vector3(
-    toyBody.position.x - bumper.pos.x,
-    0.18,
-    toyBody.position.z - bumper.pos.z,
-  ).normalize();
-  const sNow = sampleTrack(currentS);
-  toyBody.velocity.x += away.x * 1.65 + sNow.tangent.x * 1.35;
-  toyBody.velocity.y += 0.55;
-  toyBody.velocity.z += away.z * 1.65 + sNow.tangent.z * 1.35;
+const placedMap = new Map<string, PieceRuntime>();
+const bumperBodyMap = new Map<number, PieceRuntime>();
 
-  particles.emitSparks(bumper.pos, 12, 0xffd15c, 4.4);
-  audio.playPlinkoPing();
-});
-
-// Completed gift crates parading around the base turntable (keep up to 5)
-const paradedCrates: THREE.Group[] = [];
-const spawnTurntableGiftCrate = (): void => {
-  const crate = toy.createFinishedMiniature();
-  // Place on turntable ring directly beneath the Grand Bronze Bell exit
-  const worldAngle = -0.06 * Math.PI - tower.turntable.rotation.y;
-  const ringR = 6.35;
-  crate.position.set(Math.cos(worldAngle) * ringR, 0.08, Math.sin(worldAngle) * ringR);
-  crate.rotation.y = -worldAngle + Math.PI / 2;
-  tower.turntable.add(crate);
-  paradedCrates.push(crate);
-
-  if (paradedCrates.length > 5) {
-    const oldest = paradedCrates.shift();
-    if (oldest) tower.turntable.remove(oldest);
+function getOccupiedCells(type: PieceType, gx: number, gy: number, gz: number): Array<[number, number, number]> {
+  const def = PIECE_DEF_MAP.get(type);
+  const span = def ? def.verticalSpan : 1;
+  const cells: Array<[number, number, number]> = [];
+  for (let dy = 0; dy < span; dy++) {
+    cells.push([gx, gy + dy, gz]);
   }
-};
+  return cells;
+}
 
-// Pre-populate 2 finished crates on the foundry turntable so the factory already feels alive!
-for (let k = 0; k < 2; k++) {
-  const crate = toy.createFinishedMiniature();
-  const a = 1.2 + k * 1.9;
-  crate.position.set(Math.cos(a) * 6.35, 0.08, Math.sin(a) * 6.35);
-  crate.rotation.y = -a + Math.PI / 2;
-  tower.turntable.add(crate);
-  paradedCrates.push(crate);
+function findPieceOccupying(gx: number, gy: number, gz: number): PieceRuntime | null {
+  for (const rt of placedMap.values()) {
+    const cells = getOccupiedCells(rt.placed.type, rt.placed.gx, rt.placed.gy, rt.placed.gz);
+    for (const [cx, cy, cz] of cells) {
+      if (cx === gx && cy === gy && cz === gz) return rt;
+    }
+  }
+  return null;
+}
+
+function canPlaceAt(type: PieceType, gx: number, gy: number, gz: number): boolean {
+  const def = PIECE_DEF_MAP.get(type);
+  if (!def) return false;
+  if (def.unique && !currentLevel.allowMoveEndpoints) return false;
+
+  const cells = getOccupiedCells(type, gx, gy, gz);
+  for (const [cx, cy, cz] of cells) {
+    if (!inBounds(cx, cy, cz)) return false;
+    const occ = findPieceOccupying(cx, cy, cz);
+    if (occ) {
+      // Allow replacing the same unique endpoint if endpoints are movable
+      if (!(def.unique && occ.placed.type === type && !occ.placed.locked)) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+function removePieceRuntime(rt: PieceRuntime): void {
+  piecesGroup.remove(rt.group);
+  for (const b of rt.bodies) {
+    world.removeBody(b);
+  }
+  if (rt.bumperBodyId !== undefined) {
+    bumperBodyMap.delete(rt.bumperBodyId);
+  }
+  placedMap.delete(cellKey(rt.placed.gx, rt.placed.gy, rt.placed.gz));
+}
+
+function placePieceOnBoard(placed: PlacedPiece): PieceRuntime {
+  const def = PIECE_DEF_MAP.get(placed.type);
+  if (def?.unique) {
+    for (const existing of placedMap.values()) {
+      if (existing.placed.type === placed.type) {
+        removePieceRuntime(existing);
+      }
+    }
+  }
+  const rt = instantiatePiece(placed, world, mats, {
+    track: trackPhysMat,
+    bouncy: bouncyPhysMat,
+    domino: dominoPhysMat,
+  });
+  piecesGroup.add(rt.group);
+  placedMap.set(cellKey(placed.gx, placed.gy, placed.gz), rt);
+  if (rt.bumperBodyId !== undefined) {
+    bumperBodyMap.set(rt.bumperBodyId, rt);
+  }
+  return rt;
+}
+
+function clearNonLockedPieces(): void {
+  for (const rt of Array.from(placedMap.values())) {
+    if (!rt.placed.locked) removePieceRuntime(rt);
+  }
+}
+
+function clearAllPieces(): void {
+  for (const rt of Array.from(placedMap.values())) {
+    removePieceRuntime(rt);
+  }
 }
 
 // ============================================================================
-// PERPETUAL CYCLE STATE MACHINE
+// BUILD HUD CONTROLS
 // ============================================================================
-type CyclePhase = 'cuckoo' | 'rolling' | 'bell_celebrate' | 'elevator';
+const topLeft = document.createElement('div');
+topLeft.className = 'top-left';
+topLeft.innerHTML = `
+  <div class="brand-row">
+    <div class="ui-panel brand-title">Goldberg’s Toy Factory</div>
+    <div class="level-tabs" id="level-tabs"></div>
+  </div>
+  <div class="level-tagline" id="level-tagline"></div>
+`;
+app.appendChild(topLeft);
 
-let phase: CyclePhase = 'cuckoo';
-let phaseTimer = 0;
-let currentS = 0.008;
-let stallTimer = 0;
-let lastProgressS = 0.008;
-let cuckooSang = false;
-let crateSpawnedThisCycle = false;
-let cycleResetDone = false;
-let hoistClickTimer = 0;
-let lastStageKey = '';
+const levelTabsEl = topLeft.querySelector<HTMLElement>('#level-tabs')!;
+const taglineEl = topLeft.querySelector<HTMLElement>('#level-tagline')!;
 
-const startSample = sampleTrack(0.008);
-const summitStartPos = startSample.pos
-  .clone()
-  .addScaledVector(startSample.normalUp, TOY_RADIUS + 0.02);
+// Left Vertical Floor Selector (Floor 6 down to Floor 1)
+const floorRail = document.createElement('div');
+floorRail.className = 'ui-panel floor-rail';
+floorRail.innerHTML = `<div class="floor-label">Floor</div>`;
+const floorButtons: HTMLButtonElement[] = [];
+for (let fl = MAX_LEVELS - 1; fl >= 0; fl--) {
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'floor-btn';
+  btn.textContent = `F${fl + 1}`;
+  btn.title = `Build on Floor ${fl + 1} (Q / E)`;
+  btn.addEventListener('click', () => {
+    audio.unlock();
+    setActiveFloor(fl);
+    audio.playTick(560 + fl * 90);
+  });
+  floorRail.appendChild(btn);
+  floorButtons[fl] = btn;
+}
+const floorHint = document.createElement('div');
+floorHint.className = 'floor-keys';
+floorHint.textContent = 'E ▲ / Q ▼';
+floorRail.appendChild(floorHint);
+app.appendChild(floorRail);
 
-const placeToyAtSummit = (): void => {
-  toy.setStage('raw');
-  toyBody.type = CANNON.Body.KINEMATIC;
-  toyBody.position.set(summitStartPos.x, summitStartPos.y, summitStartPos.z);
-  toyBody.velocity.set(0, 0, 0);
-  toyBody.angularVelocity.set(0, 0, 0);
-  toyBody.quaternion.set(0, 0, 0, 1);
-  currentS = 0.008;
-  lastProgressS = 0.008;
-  stallTimer = 0;
-};
+// Right Action Buttons
+const rightActions = document.createElement('div');
+rightActions.className = 'right-actions';
 
-placeToyAtSummit();
+const runBtn = document.createElement('button');
+runBtn.type = 'button';
+runBtn.className = 'action-btn primary';
+runBtn.innerHTML = `<span>▶ Release</span><span class="kbd">Space</span>`;
 
-const updateHudStage = (s: number, isElevator: boolean): void => {
-  const info = getStageAtS(s, isElevator);
-  const key = `${info.index}`;
-  if (key === lastStageKey) return;
-  lastStageKey = key;
-  if (stageTitleEl) stageTitleEl.textContent = info.title;
-  if (stageSubEl) stageSubEl.textContent = info.subtitle;
-};
-updateHudStage(0, false);
+const rotBtn = document.createElement('button');
+rotBtn.type = 'button';
+rotBtn.className = 'action-btn';
+rotBtn.innerHTML = `<span>↻ Rotate 90°</span><span class="kbd">R</span>`;
+
+const eraseBtn = document.createElement('button');
+eraseBtn.type = 'button';
+eraseBtn.className = 'action-btn';
+eraseBtn.innerHTML = `<span>✕ Eraser</span><span class="kbd">X</span>`;
+
+const followBtn = document.createElement('button');
+followBtn.type = 'button';
+followBtn.className = 'action-btn toggled';
+followBtn.innerHTML = `<span>🎥 Follow Cam</span><span class="kbd">On</span>`;
+
+const clearBtn = document.createElement('button');
+clearBtn.type = 'button';
+clearBtn.className = 'action-btn';
+clearBtn.innerHTML = `<span>↺ Reset Grid</span>`;
+
+const muteBtn = document.createElement('button');
+muteBtn.type = 'button';
+muteBtn.className = 'action-btn';
+muteBtn.innerHTML = `<span>🔊 Sound</span><span class="kbd">On</span>`;
+
+rightActions.append(runBtn, rotBtn, eraseBtn, followBtn, clearBtn, muteBtn);
+app.appendChild(rightActions);
+
+// Bottom Piece Palette Dock
+const paletteWrap = document.createElement('div');
+paletteWrap.className = 'palette-wrap';
+const paletteInfoEl = document.createElement('div');
+paletteInfoEl.className = 'palette-info';
+const paletteDock = document.createElement('div');
+paletteDock.className = 'ui-panel palette-dock';
+paletteWrap.append(paletteInfoEl, paletteDock);
+app.appendChild(paletteWrap);
+
+const pieceButtons = new Map<PieceType, HTMLButtonElement>();
+for (const def of PIECE_CATALOG) {
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'piece-btn';
+  btn.innerHTML = `<span class="piece-icon">${def.badge}</span><span class="piece-name">${def.shortName}</span>`;
+  btn.title = `${def.name}: ${def.hint}`;
+  btn.addEventListener('click', () => {
+    audio.unlock();
+    selectTool(def.type);
+    audio.playTick(760);
+  });
+  paletteDock.appendChild(btn);
+  pieceButtons.set(def.type, btn);
+}
+
+// Victory / Status Banner
+const bannerEl = document.createElement('div');
+bannerEl.className = 'banner';
+bannerEl.innerHTML = `
+  <div class="banner-text">
+    <div class="banner-title" id="banner-title"></div>
+    <div class="banner-sub" id="banner-sub"></div>
+  </div>
+  <button type="button" class="action-btn primary" id="banner-next" style="width:auto">Next Level →</button>
+  <button type="button" class="action-btn" id="banner-edit" style="width:auto">Back to Build</button>
+`;
+app.appendChild(bannerEl);
+const bannerTitleEl = bannerEl.querySelector<HTMLElement>('#banner-title')!;
+const bannerSubEl = bannerEl.querySelector<HTMLElement>('#banner-sub')!;
+const bannerNextBtn = bannerEl.querySelector<HTMLButtonElement>('#banner-next')!;
+const bannerEditBtn = bannerEl.querySelector<HTMLButtonElement>('#banner-edit')!;
+
+function hideBanner(): void {
+  bannerEl.className = 'banner';
+}
+
+function showVictoryBanner(): void {
+  bannerEl.className = 'banner victory show';
+  bannerTitleEl.textContent = '★ Toy Delivered!';
+  bannerSubEl.textContent = `Completed ${currentLevel.name} with ${placedMap.size} contraption pieces.`;
+  const idx = LEVELS.findIndex((l) => l.id === currentLevel.id);
+  bannerNextBtn.style.display = idx >= 0 && idx < LEVELS.length - 1 ? 'inline-flex' : 'none';
+}
+
+function showFailedBanner(msg: string): void {
+  bannerEl.className = 'banner warn show';
+  bannerTitleEl.textContent = 'Marble Lost!';
+  bannerSubEl.textContent = msg;
+  bannerNextBtn.style.display = 'none';
+}
 
 // ============================================================================
-// SMART GUIDE RAILS & CONTRAPTION TRIGGERS
+// UI SYNC & GHOST PREVIEW
 // ============================================================================
-const toyPosV3 = new THREE.Vector3();
-const toyVelV3 = new THREE.Vector3();
-const toyQuat = new THREE.Quaternion();
-const cagePosV3 = new THREE.Vector3();
-const bellStartPos = new THREE.Vector3();
-const bellCrateTargetPos = new THREE.Vector3();
+function updatePaletteInfo(): void {
+  const isBuild = simMode === 'build';
+  paletteDock.style.opacity = isBuild ? '1' : '0.42';
+  paletteDock.style.pointerEvents = isBuild ? 'auto' : 'none';
+  floorRail.style.opacity = isBuild ? '1' : '0.45';
+  floorRail.style.pointerEvents = isBuild ? 'auto' : 'none';
+  rotBtn.disabled = !isBuild;
+  eraseBtn.disabled = !isBuild;
 
-function applySmartGuideRails(dt: number): void {
-  toyPosV3.set(toyBody.position.x, toyBody.position.y, toyBody.position.z);
-  toyVelV3.set(toyBody.velocity.x, toyBody.velocity.y, toyBody.velocity.z);
+  if (simMode === 'running') {
+    paletteInfoEl.textContent =
+      'Simulation running — Drag to orbit camera · Scroll to zoom · Space to return to Build Mode';
+    return;
+  }
+  if (selectedTool === 'erase') {
+    paletteInfoEl.textContent =
+      'Eraser active — Click any unlocked piece to remove · Right-Drag to pan · Left-Drag to orbit';
+    return;
+  }
+  const def = PIECE_DEF_MAP.get(selectedTool);
+  const label = def ? `${def.name} — ${def.hint}` : '';
+  paletteInfoEl.textContent = `${label} · [Click: Place · R: Rotate · Q/E: Floor · Drag: Orbit]`;
+}
 
-  const nextS = findClosestTrackS(toyPosV3, currentS);
-  // Allow slight bounce-back in Plinko, otherwise keep monotonic progress
-  const minAllow = currentS >= 0.54 && currentS <= 0.72 ? currentS - 0.012 : currentS - 0.002;
-  currentS = Math.max(minAllow, nextS);
+function selectTool(tool: PieceType | 'erase'): void {
+  selectedTool = tool;
+  for (const [type, btn] of pieceButtons) {
+    btn.classList.toggle('active', tool === type);
+    const def = PIECE_DEF_MAP.get(type);
+    btn.disabled = Boolean(def?.unique && !currentLevel.allowMoveEndpoints);
+  }
+  eraseBtn.classList.toggle('toggled', tool === 'erase');
+  refreshGhost();
+  updatePaletteInfo();
+}
 
-  const sample = sampleTrack(currentS);
-  const rel = toyPosV3.clone().sub(sample.pos);
-  const lat = rel.dot(sample.radialOut);
-  const heightAbove = rel.dot(sample.normalUp);
-  const fwdSpeed = toyVelV3.dot(sample.tangent);
+function setActiveFloor(gy: number): void {
+  activeFloor = THREE.MathUtils.clamp(gy, 0, MAX_LEVELS - 1);
+  workshop.setActiveFloor(activeFloor, simMode === 'build');
+  for (let i = 0; i < MAX_LEVELS; i++) {
+    floorButtons[i]?.classList.toggle('active', i === activeFloor);
+  }
+  refreshGhost();
+}
 
-  const isPlinko = currentS >= 0.545 && currentS <= 0.718;
-  const isDominoLane = currentS >= 0.145 && currentS <= 0.255;
+function refreshGhost(): void {
+  if (ghostObj) {
+    scene.remove(ghostObj);
+    ghostObj = null;
+  }
+  ghostKey = '';
+  if (simMode !== 'build' || selectedTool === 'erase' || !hoverCell) return;
 
-  // 1. Soft Lateral Guide Rails (keeps rolling crisp without wall wedging, leaves Plinko lively!)
-  if (!isPlinko) {
-    const targetLat = isDominoLane ? -0.3 : 0.0;
-    const latError = lat - targetLat;
-    const latVel = toyVelV3.dot(sample.radialOut);
-    const kCenter = isDominoLane ? 22 : 16;
-    const kDamp = 4.5;
-    const latForce = -(latError * kCenter + latVel * kDamp);
-    toyBody.force.x += sample.radialOut.x * latForce;
-    toyBody.force.y += sample.radialOut.y * latForce;
-    toyBody.force.z += sample.radialOut.z * latForce;
+  const valid = canPlaceAt(selectedTool, hoverCell.gx, activeFloor, hoverCell.gz);
+  ghostKey = `${selectedTool}_${hoverCell.gx}_${activeFloor}_${hoverCell.gz}_${selectedRot}_${valid}`;
+  ghostObj = buildGhostVisual(selectedTool, mats, valid);
+  ghostObj.position.copy(gridToWorld(hoverCell.gx, activeFloor, hoverCell.gz));
+  ghostObj.rotation.y = rotToYaw(selectedRot);
+  scene.add(ghostObj);
+}
+
+function loadLevel(level: LevelDef): void {
+  stopSimulation();
+  currentLevel = level;
+  clearAllPieces();
+  for (const p of level.pieces) {
+    placePieceOnBoard(createPlacedPiece(p.type, p.gx, p.gy, p.gz, p.rot, Boolean(p.locked)));
+  }
+  taglineEl.textContent = level.tagline;
+
+  for (const btn of Array.from(levelTabsEl.querySelectorAll<HTMLButtonElement>('.tab-btn'))) {
+    btn.classList.toggle('active', btn.dataset['levelId'] === level.id);
   }
 
-  // 2. Anti-Stall Tangential Momentum Guard (guarantees perpetual smooth flow)
-  const minFwd = isPlinko ? 2.6 : currentS > 0.9 ? 5.2 : 3.5;
-  if (fwdSpeed < minFwd) {
-    const boost = (minFwd - fwdSpeed) * 16.0;
-    toyBody.force.x += sample.tangent.x * boost;
-    toyBody.force.y += sample.tangent.y * boost;
-    toyBody.force.z += sample.tangent.z * boost;
+  // Ensure selected tool isn't locked endpoint
+  if (selectedTool !== 'erase') {
+    const def = PIECE_DEF_MAP.get(selectedTool);
+    if (def?.unique && !level.allowMoveEndpoints) selectedTool = 'straight';
+  }
+  setActiveFloor(level.defaultFloor);
+  selectTool(selectedTool);
+  hideBanner();
+
+  // Smoothly frame the workbench nicely
+  controls.target.set(0, 1.5, 0);
+}
+
+// Build Level Tab Buttons
+for (const lvl of LEVELS) {
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'tab-btn';
+  btn.dataset['levelId'] = lvl.id;
+  btn.textContent = lvl.name;
+  btn.addEventListener('click', () => {
+    audio.unlock();
+    loadLevel(lvl);
+    audio.playTick(680);
+  });
+  levelTabsEl.appendChild(btn);
+}
+
+// ============================================================================
+// SIMULATION ENGINE (RELEASE / RESET / REAL PHYSICS + VERTICAL CONTRAPTIONS)
+// ============================================================================
+function startSimulation(): void {
+  audio.unlock();
+  let startPiece: PieceRuntime | null = null;
+  for (const rt of placedMap.values()) {
+    resetPieceRuntime(rt);
+    if (rt.placed.type === 'start') startPiece = rt;
+  }
+  if (!startPiece) {
+    showFailedBanner('Place a Start Hopper piece on the grid first!');
+    return;
   }
 
-  // 3. Gentle Top-Speed Regulator so 3rd-person camera framing stays cinematic
-  const speed = toyVelV3.length();
-  const maxSpeed = currentS > 0.9 ? 9.6 : 7.8;
-  if (speed > maxSpeed) {
-    const drag = (speed - maxSpeed) * 6.5;
-    toyBody.force.x -= (toyVelV3.x / speed) * drag;
-    toyBody.force.y -= (toyVelV3.y / speed) * drag;
-    toyBody.force.z -= (toyVelV3.z / speed) * drag;
-  }
+  hideBanner();
+  spentMarblesGroup.clear();
+  simMode = 'running';
+  activeRide = null;
+  airborneUntil = 0;
+  workshop.setActiveFloor(activeFloor, false);
+  refreshGhost();
 
-  // 4. Smart Stall Watchdog (if ever momentarily caught on a peg/rail, gently hops free!)
-  if (currentS > lastProgressS + 0.004) {
-    lastProgressS = currentS;
-    stallTimer = 0;
-  } else {
-    stallTimer += dt;
-    if (stallTimer >= 0.75) {
-      stallTimer = 0;
-      const escapeS = Math.min(0.99, currentS + 0.012);
-      const esc = sampleTrack(escapeS);
-      const escLat = -Math.sign(lat || 1) * 0.25;
-      const escPos = esc.pos
-        .clone()
-        .addScaledVector(esc.radialOut, escLat)
-        .addScaledVector(esc.normalUp, TOY_RADIUS + 0.14);
-      toyBody.position.set(escPos.x, escPos.y, escPos.z);
-      toyBody.velocity.set(
-        esc.tangent.x * 4.4 + esc.normalUp.x * 1.4,
-        esc.tangent.y * 4.4 + esc.normalUp.y * 1.4,
-        esc.tangent.z * 4.4 + esc.normalUp.z * 1.4,
+  // Spawn marble cleanly inside Start Hopper facing its exit
+  const startOrigin = gridToWorld(startPiece.placed.gx, startPiece.placed.gy, startPiece.placed.gz);
+  const fwd = rotToDir(startPiece.placed.rot);
+  const spawnPos = new THREE.Vector3(
+    startOrigin.x - fwd.dx * 0.12,
+    startOrigin.y + DECK_THICK + MARBLE_RADIUS + 0.05,
+    startOrigin.z - fwd.dz * 0.12,
+  );
+
+  marbleBody.type = CANNON.Body.DYNAMIC;
+  marbleBody.position.set(spawnPos.x, spawnPos.y, spawnPos.z);
+  marbleBody.velocity.set(fwd.dx * 4.0, 0, fwd.dz * 4.0);
+  marbleBody.angularVelocity.set(0, 0, 0);
+  marbleBody.quaternion.set(0, 0, 0, 1);
+  marbleBody.wakeUp();
+
+  marbleGroup.position.copy(spawnPos);
+  marbleGroup.visible = true;
+
+  particles.emitSparks(spawnPos, 14, 0x52f29c, 3.6);
+  audio.playRelease();
+
+  runBtn.classList.add('running');
+  runBtn.innerHTML = `<span>■ Reset</span><span class="kbd">Space</span>`;
+  updatePaletteInfo();
+}
+
+function stopSimulation(): void {
+  simMode = 'build';
+  activeRide = null;
+  airborneUntil = 0;
+  spentMarblesGroup.clear();
+  marbleBody.type = CANNON.Body.KINEMATIC;
+  marbleBody.velocity.set(0, 0, 0);
+  marbleBody.angularVelocity.set(0, 0, 0);
+  marbleBody.position.set(0, -20, 0);
+  marbleGroup.visible = false;
+
+  for (const rt of placedMap.values()) {
+    resetPieceRuntime(rt);
+  }
+  workshop.setActiveFloor(activeFloor, true);
+  refreshGhost();
+  hideBanner();
+
+  runBtn.classList.remove('running');
+  runBtn.innerHTML = `<span>▶ Release</span><span class="kbd">Space</span>`;
+  updatePaletteInfo();
+}
+
+// (Bumper deflection is handled cleanly in evaluateContraptionTriggers outside world.step()
+// so cannon-es solver impulses never overwrite our crisp 90-degree exit launch!)
+
+const tmpWorldPos = new THREE.Vector3();
+const tmpLocalPos = new THREE.Vector3();
+
+function evaluateContraptionTriggers(dt: number): void {
+  if (simMode !== 'running') return;
+
+  // Handle active kinematic vertical rides (Steam Lift ↑2 or Corkscrew Drop ↓2)
+  if (activeRide) {
+    activeRide.elapsed += dt;
+    const u = THREE.MathUtils.clamp(activeRide.elapsed / activeRide.duration, 0, 1);
+    const { rt, kind } = activeRide;
+    const origin = gridToWorld(rt.placed.gx, rt.placed.gy, rt.placed.gz);
+    const yaw = rotToYaw(rt.placed.rot);
+    const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw);
+    const fwd = rotToDir(rt.placed.rot);
+
+    if (kind === 'lift') {
+      const eased = u * u * (3 - 2 * u);
+      const yLocal = THREE.MathUtils.lerp(
+        DECK_THICK + MARBLE_RADIUS + 0.04,
+        2 * LEVEL_H + DECK_THICK + MARBLE_RADIUS + 0.05,
+        eased,
       );
-      currentS = escapeS;
-      lastProgressS = escapeS;
+      if (rt.liftPlatform) {
+        rt.liftPlatform.position.y = yLocal - MARBLE_RADIUS - 0.02;
+      }
+      tmpLocalPos.set(0, yLocal, u > 0.85 ? ((u - 0.85) / 0.15) * 0.45 : 0);
+      tmpWorldPos.copy(tmpLocalPos).applyQuaternion(q).add(origin);
+      marbleBody.position.set(tmpWorldPos.x, tmpWorldPos.y, tmpWorldPos.z);
+
+      if (Math.random() < 0.35) {
+        particles.emitSteam(
+          new THREE.Vector3(origin.x, tmpWorldPos.y - 0.3, origin.z),
+          1,
+          { tint: 0xdff6ff, speed: 0.9, scale: 0.75, opacity: 0.38 },
+        );
+      }
+
+      if (u >= 1) {
+        marbleBody.type = CANNON.Body.DYNAMIC;
+        marbleBody.velocity.set(fwd.dx * 4.5, 0.1, fwd.dz * 4.5);
+        marbleBody.angularVelocity.set(0, 0, 0);
+        marbleBody.wakeUp();
+        particles.emitSparks(tmpWorldPos, 10, 0x62e2ff, 3.6);
+        activeRide = null;
+      }
+    } else if (kind === 'corkscrew') {
+      // Corkscrew Drop: 1.5 smooth helical turns down 2 floors!
+      const angle = -Math.PI / 2 + u * Math.PI * 3;
+      const helixR = 0.54;
+      const topY = 2 * LEVEL_H + DECK_THICK + MARBLE_RADIUS + 0.03;
+      const botY = DECK_THICK + MARBLE_RADIUS + 0.03;
+      tmpLocalPos.set(
+        Math.cos(angle) * helixR,
+        THREE.MathUtils.lerp(topY, botY, u),
+        Math.sin(angle) * helixR,
+      );
+      tmpWorldPos.copy(tmpLocalPos).applyQuaternion(q).add(origin);
+      marbleBody.position.set(tmpWorldPos.x, tmpWorldPos.y, tmpWorldPos.z);
+      marbleGroup.rotation.y += dt * 12;
+
+      if (Math.random() < 0.4) {
+        particles.emitSparks(tmpWorldPos, 1, 0xffd26a, 2.2);
+      }
+
+      if (u >= 1) {
+        tmpLocalPos.set(0, botY + 0.02, 0.65);
+        tmpWorldPos.copy(tmpLocalPos).applyQuaternion(q).add(origin);
+        marbleBody.type = CANNON.Body.DYNAMIC;
+        marbleBody.position.set(tmpWorldPos.x, tmpWorldPos.y, tmpWorldPos.z);
+        marbleBody.velocity.set(fwd.dx * 4.8, 0, fwd.dz * 4.8);
+        marbleBody.angularVelocity.set(0, 0, 0);
+        marbleBody.wakeUp();
+        particles.emitSparks(tmpWorldPos, 12, 0xffcf55, 3.8);
+        activeRide = null;
+      }
+    } else {
+      // Domino Relay: incoming marble stopped at entry; 3 copper dominoes cascade & launch waiting exit Relay Marble!
+      const doms = rt.dominoes ?? [];
+      for (let i = 0; i < doms.length; i++) {
+        const d = doms[i];
+        if (!d || d.fallen) continue;
+        const triggerU = i * 0.28;
+        const up = d.body.quaternion.vmult(new CANNON.Vec3(0, 1, 0));
+        if (u >= triggerU || up.y < 0.88) {
+          d.fallen = true;
+          d.body.velocity.set(fwd.dx * 1.15, 0.15, fwd.dz * 1.15);
+          d.body.angularVelocity.set(fwd.dz * 7.5, 0, -fwd.dx * 7.5);
+          audio.playDomino(i);
+          particles.emitSparks(
+            new THREE.Vector3(d.body.position.x, d.body.position.y + 0.2, d.body.position.z),
+            6,
+            0xffc857,
+            2.6,
+          );
+        }
+      }
+
+      // Smoothly move camera focus across the falling domino wave toward the waiting Relay Marble
+      tmpLocalPos.set(0, DECK_THICK + MARBLE_RADIUS + 0.04, THREE.MathUtils.lerp(-0.62, 0.78, u));
+      tmpWorldPos.copy(tmpLocalPos).applyQuaternion(q).add(origin);
+      marbleBody.position.set(tmpWorldPos.x, tmpWorldPos.y, tmpWorldPos.z);
+
+      if (u >= 1) {
+        if (rt.relayMarble) rt.relayMarble.visible = false;
+        rt.relayState = 'launched';
+        tmpLocalPos.set(0, DECK_THICK + MARBLE_RADIUS + 0.02, 0.82);
+        tmpWorldPos.copy(tmpLocalPos).applyQuaternion(q).add(origin);
+        marbleGroup.visible = true;
+        marbleBody.type = CANNON.Body.DYNAMIC;
+        marbleBody.position.set(tmpWorldPos.x, tmpWorldPos.y, tmpWorldPos.z);
+        marbleBody.velocity.set(fwd.dx * 4.9, 0.08, fwd.dz * 4.9);
+        marbleBody.angularVelocity.set(0, 0, 0);
+        marbleBody.wakeUp();
+        particles.emitSparks(tmpWorldPos, 14, 0xffd564, 4.0);
+        audio.playDomino(3);
+        activeRide = null;
+      }
+    }
+    return;
+  }
+
+  // Dynamic marble position
+  const mx = marbleBody.position.x;
+  const my = marbleBody.position.y;
+  const mz = marbleBody.position.z;
+
+  // Disable air damping during calibrated spring jumps so landing is pinpoint accurate!
+  marbleBody.linearDamping = simTime < airborneUntil ? 0.0 : 0.03;
+
+  // Check fall off workbench
+  if (my < -2.6) {
+    simMode = 'failed';
+    showFailedBanner('Your marble tumbled off the workbench. Tweak your tracks or press Space!');
+    return;
+  }
+
+  // Gentle anti-stall momentum assist on flat/gentle tracks (not while airborne)
+  const hSpeed = Math.hypot(marbleBody.velocity.x, marbleBody.velocity.z);
+  if (simTime >= airborneUntil && hSpeed > 0.35 && hSpeed < 2.5 && Math.abs(marbleBody.velocity.y) < 0.8) {
+    const boost = 1.15 * dt;
+    marbleBody.velocity.x += (marbleBody.velocity.x / hSpeed) * boost;
+    marbleBody.velocity.z += (marbleBody.velocity.z / hSpeed) * boost;
+  }
+
+  // Check every placed contraption piece for marble interaction
+  for (const rt of placedMap.values()) {
+    const p = rt.placed;
+    const origin = gridToWorld(p.gx, p.gy, p.gz);
+    const dx = mx - origin.x;
+    const dz = mz - origin.z;
+    if (Math.abs(dx) > 1.15 || Math.abs(dz) > 1.15) continue;
+
+    const dy = my - origin.y;
+    const fwd = rotToDir(p.rot);
+    const invYaw = -rotToYaw(p.rot);
+    const cosI = Math.cos(invYaw);
+    const sinI = Math.sin(invYaw);
+    const localX = dx * cosI + dz * sinI;
+    const localZ = -dx * sinI + dz * cosI;
+
+    // 1. GOAL TOY BOX — Victory!
+    if (p.type === 'goal' && Math.hypot(dx, dz) < 0.92 && dy > -0.15 && dy < 1.35) {
+      simMode = 'victory';
+      rt.bellVel = 6.2;
+      marbleBody.velocity.scale(0.25, marbleBody.velocity);
+      particles.emitVictoryBurst(new THREE.Vector3(origin.x, origin.y + 0.8, origin.z));
+      audio.playVictoryBell();
+      showVictoryBanner();
+      return;
+    }
+
+    // 1b. SPINNING COG BUMPER (45° Pinball Deflector — handled outside world.step() for crisp 90° exit!)
+    if (
+      p.type === 'bumper' &&
+      dy > 0 &&
+      dy < 0.9 &&
+      Math.hypot(dx, dz) < 0.56 &&
+      simTime - rt.lastTriggerTime > 0.45
+    ) {
+      rt.lastTriggerTime = simTime;
+      rt.bumperGlow = 1.0;
+      const right = rotToRight(p.rot); // local +X
+      const vDotFwd = marbleBody.velocity.x * fwd.dx + marbleBody.velocity.z * fwd.dz;
+      const vDotRight = marbleBody.velocity.x * right.dx + marbleBody.velocity.z * right.dz;
+      const exitDir = vDotFwd > -vDotRight ? right : { dx: -fwd.dx, dz: -fwd.dz };
+      const speed = Math.max(5.8, Math.hypot(marbleBody.velocity.x, marbleBody.velocity.z));
+
+      marbleBody.position.set(
+        origin.x + exitDir.dx * 0.34,
+        origin.y + DECK_THICK + MARBLE_RADIUS + 0.03,
+        origin.z + exitDir.dz * 0.34,
+      );
+      marbleBody.velocity.set(exitDir.dx * speed, 0.08, exitDir.dz * speed);
+      marbleBody.angularVelocity.set(0, 0, 0);
+      particles.emitSparks(new THREE.Vector3(origin.x, origin.y + 0.45, origin.z), 16, 0xffd564, 4.5);
+      audio.playBumperPing();
+    }
+
+    // 2. XYLOPHONE CHIMES
+    if (p.type === 'xylophone' && rt.xyloBars && dy > 0 && dy < 0.85) {
+      for (let i = 0; i < rt.xyloBars.length; i++) {
+        const bar = rt.xyloBars[i];
+        if (!bar || bar.triggered) continue;
+        if (Math.abs(localZ - bar.localZ) < 0.24 && Math.abs(localX) < 0.55) {
+          bar.triggered = true;
+          bar.dip = -0.065;
+          bar.glow = 1.0;
+          particles.emitSparks(new THREE.Vector3(mx, my - 0.15, mz), 6, 0xffd766, 3.0);
+          audio.playChime(i + p.gy * 2);
+        }
+      }
+    }
+
+    // 3. STEAM BOOSTER
+    if (
+      p.type === 'booster' &&
+      dy > 0 &&
+      dy < 0.85 &&
+      Math.hypot(dx, dz) < 0.62 &&
+      simTime - rt.lastTriggerTime > 0.55
+    ) {
+      rt.lastTriggerTime = simTime;
+      const targetSpeed = 8.0;
+      marbleBody.velocity.set(fwd.dx * targetSpeed, 0.08, fwd.dz * targetSpeed);
+      particles.emitSteam(new THREE.Vector3(origin.x, origin.y + 0.35, origin.z), 8, {
+        tint: 0xdff6ff,
+        speed: 1.5,
+        scale: 0.9,
+        opacity: 0.45,
+      });
+      particles.emitSparks(new THREE.Vector3(mx, my, mz), 14, 0x62e2ff, 4.4);
+      audio.playSteamHiss(0.38, 2100, 0.22);
+    }
+
+    // 4. SPRING TRAMPOLINE (Verticality UP +1 floor, +2 tiles forward!)
+    if (
+      p.type === 'spring' &&
+      dy > 0 &&
+      dy < 0.95 &&
+      Math.hypot(localX, localZ - 0.06) < 0.56 &&
+      simTime - rt.lastTriggerTime > 0.65
+    ) {
+      rt.lastTriggerTime = simTime;
+      rt.springAnim = 1.0;
+      const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), rotToYaw(p.rot));
+      const launchPos = new THREE.Vector3(0, DECK_THICK + MARBLE_RADIUS + 0.12, 0.05)
+        .applyQuaternion(q)
+        .add(origin);
+      marbleBody.position.set(launchPos.x, launchPos.y, launchPos.z);
+      marbleBody.velocity.set(
+        fwd.dx * SPRING_FWD_SPEED,
+        SPRING_UP_SPEED,
+        fwd.dz * SPRING_FWD_SPEED,
+      );
+      airborneUntil = simTime + 0.72;
+      particles.emitSparks(launchPos, 18, 0xffd25c, 4.8);
+      particles.emitSteam(launchPos, 5, { speed: 1.2, scale: 0.75, opacity: 0.38 });
+      audio.playSpringBoing();
+    }
+
+    // 5. STEAM LIFT (Verticality UP +2 floors!)
+    if (
+      p.type === 'lift' &&
+      dy > 0 &&
+      dy < 0.85 &&
+      Math.hypot(dx, dz) < 0.68 &&
+      simTime - rt.lastTriggerTime > 1.2
+    ) {
+      rt.lastTriggerTime = simTime;
+      marbleBody.type = CANNON.Body.KINEMATIC;
+      marbleBody.velocity.set(0, 0, 0);
+      marbleBody.angularVelocity.set(0, 0, 0);
+      activeRide = { kind: 'lift', rt, elapsed: 0, duration: 0.72 };
+      particles.emitSteam(new THREE.Vector3(origin.x, origin.y + 0.3, origin.z), 10, {
+        tint: 0xdff6ff,
+        speed: 1.4,
+        scale: 0.95,
+        opacity: 0.48,
+      });
+      audio.playLiftUp();
+      return;
+    }
+
+    // 6. CORKSCREW DROP (Verticality DOWN -2 floors!)
+    if (
+      p.type === 'corkscrew' &&
+      Math.abs(dy - (2 * LEVEL_H + DECK_THICK + MARBLE_RADIUS)) < 0.72 &&
+      Math.hypot(dx, dz) < 0.85 &&
+      simTime - rt.lastTriggerTime > 1.2
+    ) {
+      rt.lastTriggerTime = simTime;
+      marbleBody.type = CANNON.Body.KINEMATIC;
+      marbleBody.velocity.set(0, 0, 0);
+      marbleBody.angularVelocity.set(0, 0, 0);
+      activeRide = { kind: 'corkscrew', rt, elapsed: 0, duration: 0.88 };
+      particles.emitSparks(new THREE.Vector3(mx, my, mz), 12, 0xffcf55, 3.6);
+      audio.playCorkscrew();
+      return;
+    }
+
+    // 7. DOMINO RELAY BRIDGE — parks incoming marble, cascades dominoes, launches waiting far-end Relay Marble!
+    if (
+      p.type === 'domino' &&
+      rt.dominoes &&
+      rt.relayState === 'ready' &&
+      dy > 0 &&
+      dy < 0.9 &&
+      localZ > -0.95 &&
+      localZ < 0.2 &&
+      Math.abs(localX) < 0.55
+    ) {
+      rt.relayState = 'cascading';
+      // Park a visible copy of the incoming marble right where it hit Domino #1
+      const parkPos = new THREE.Vector3(mx, my, mz);
+      const parkQuat = new THREE.Quaternion(
+        marbleBody.quaternion.x,
+        marbleBody.quaternion.y,
+        marbleBody.quaternion.z,
+        marbleBody.quaternion.w,
+      );
+      spawnSpentMarbleAt(parkPos, parkQuat);
+
+      // Hand off active marble to the cascading domino wave -> far-end Relay Marble!
+      marbleGroup.visible = false;
+      marbleBody.type = CANNON.Body.KINEMATIC;
+      marbleBody.velocity.set(0, 0, 0);
+      marbleBody.angularVelocity.set(0, 0, 0);
+      activeRide = { kind: 'domino_relay', rt, elapsed: 0, duration: 0.44 };
       return;
     }
   }
-
-  // 5. Safety Containment Net (catches any freak physics escape immediately)
-  const maxLat = sample.width * 0.5 + 0.65;
-  if (Math.abs(lat) > maxLat || heightAbove < -1.15 || heightAbove > 2.6) {
-    const safeSample = sampleTrack(Math.min(0.99, currentS + 0.004));
-    const safePos = safeSample.pos.clone().addScaledVector(safeSample.normalUp, TOY_RADIUS + 0.06);
-    toyBody.position.set(safePos.x, safePos.y, safePos.z);
-    toyBody.velocity.set(
-      safeSample.tangent.x * 4.2,
-      safeSample.tangent.y * 4.2,
-      safeSample.tangent.z * 4.2,
-    );
-  }
-}
-
-function checkContraptionTriggers(): void {
-  // --- Stage II: Real-Physics Domino Wave + Smart Backup ---
-  const d0 = track.dominoes[0];
-  if (d0 && !d0.fallen && currentS >= 0.132) {
-    const s0 = sampleTrack(d0.s);
-    // Crisp forward-outward impulse so the real domino cascade always launches cleanly!
-    d0.body.velocity.x += s0.tangent.x * 3.8 + s0.radialOut.x * 0.8;
-    d0.body.velocity.z += s0.tangent.z * 3.8 + s0.radialOut.z * 0.8;
-    d0.body.angularVelocity.x += s0.radialOut.x * 4.5;
-    d0.body.angularVelocity.z += s0.radialOut.z * 4.5;
-  }
-
-  for (let i = 0; i < track.dominoes.length; i++) {
-    const dom = track.dominoes[i];
-    if (!dom || dom.fallen) continue;
-    const localUp = new CANNON.Vec3(0, 1, 0);
-    const worldUp = dom.body.quaternion.vmult(localUp);
-    if (worldUp.y < 0.84) {
-      dom.fallen = true;
-      audio.playDomino(i);
-      particles.emitSparks(
-        new THREE.Vector3(dom.body.position.x, dom.body.position.y + 0.3, dom.body.position.z),
-        4,
-        0xffc860,
-        2.5,
-      );
-      // Gentle assist to next domino if spacing gap needs a whisper of help
-      const nextDom = track.dominoes[i + 1];
-      if (nextDom && !nextDom.fallen) {
-        const sn = sampleTrack(nextDom.s);
-        nextDom.body.velocity.x += sn.tangent.x * 1.4;
-        nextDom.body.velocity.z += sn.tangent.z * 1.4;
-      }
-    }
-  }
-
-  // Seesaw Lever & Semaphore Gate trigger
-  const lastDom = track.dominoes[track.dominoes.length - 1];
-  if (!track.seesaw.triggered && ((lastDom && lastDom.fallen) || currentS >= 0.244)) {
-    track.seesaw.triggered = true;
-    particles.emitSteam(track.seesaw.pos, 10, { speed: 1.8, scale: 1.15, opacity: 0.45 });
-    audio.playSteamHiss(0.45, 2000, 0.2);
-  }
-
-  // Copper Drum Trampoline bounce pad
-  if (!track.drumPad.triggered && currentS >= track.drumPad.s - 0.004) {
-    track.drumPad.triggered = true;
-    track.drumPad.bounceAnim = 1.0;
-    const ds = sampleTrack(track.drumPad.s);
-    toyBody.velocity.x += ds.normalUp.x * 3.8 + ds.tangent.x * 1.4;
-    toyBody.velocity.y += ds.normalUp.y * 3.8 + ds.tangent.y * 1.4;
-    toyBody.velocity.z += ds.normalUp.z * 3.8 + ds.tangent.z * 1.4;
-    particles.emitSparks(track.drumPad.pos, 14, 0xffaa44, 4.4);
-    audio.playDrumBounce();
-  }
-
-  // --- Stage III: Brass Xylophone Chime Bars ---
-  for (const bar of track.xylophoneBars) {
-    if (!bar.triggered && currentS >= bar.s - 0.003) {
-      bar.triggered = true;
-      bar.dipVel = -2.4;
-      bar.glow = 1.0;
-      particles.emitSparks(bar.pos, 7, 0xffd766, 3.2);
-      audio.playXylophone(bar.noteIndex);
-    }
-  }
-
-  // --- Stage IV: Alchemical Crimson Enamel Cauldron ---
-  if (!track.cauldron.triggered && currentS >= track.cauldron.s - 0.004) {
-    track.cauldron.triggered = true;
-    toy.setStage('lacquered');
-    particles.emitSteam(track.cauldron.pos, 14, {
-      tint: 0xffb3a7,
-      speed: 2.0,
-      scale: 1.35,
-      opacity: 0.5,
-    });
-    particles.emitSparks(track.cauldron.pos, 22, 0xff5a36, 5.2);
-    audio.playCauldronSplash();
-  }
-
-  // --- Stage VI: Steam-Press Assembly Tunnel ---
-  for (const press of track.presses) {
-    if (!press.triggered && currentS >= press.s - 0.004) {
-      press.triggered = true;
-      press.pressAnim = 1.0;
-      if (press.stage === 'face') {
-        toy.setStage('assembled');
-      } else {
-        toy.setStage('finished');
-      }
-      particles.emitSteam(press.pos, 16, { speed: 2.1, scale: 1.25, opacity: 0.52 });
-      particles.emitSparks(press.pos, 18, 0xffcf55, 4.8);
-      thirdPersonCam.addShake(0.42);
-      audio.playSteamPress();
-    }
-  }
-
-  // --- Stage VII: Grand Bronze Bell Strike ---
-  if (!track.bell.triggered && currentS >= 0.972) {
-    track.bell.triggered = true;
-    track.bell.angularVel = 3.5;
-    particles.emitSparks(
-      track.bell.pos.clone().add(new THREE.Vector3(0, 1.1, 0)),
-      34,
-      0xffd86b,
-      6.4,
-    );
-    particles.emitSteam(track.bell.pos, 18, {
-      tint: 0xffe2be,
-      speed: 2.3,
-      scale: 1.45,
-      opacity: 0.48,
-    });
-    thirdPersonCam.addShake(0.8);
-    audio.playGrandBell();
-
-    // Transition into bell celebration & gift crate delivery
-    phase = 'bell_celebrate';
-    phaseTimer = 0;
-    crateSpawnedThisCycle = false;
-    toyBody.type = CANNON.Body.KINEMATIC;
-    toyBody.velocity.set(0, 0, 0);
-    toyBody.angularVelocity.set(0, 0, 0);
-    bellStartPos.set(toyBody.position.x, toyBody.position.y, toyBody.position.z);
-    const crateAngle = -0.06 * Math.PI;
-    bellCrateTargetPos.set(Math.cos(crateAngle) * 6.35, 1.08, Math.sin(crateAngle) * 6.35);
-  }
 }
 
 // ============================================================================
-// MAIN ANIMATION LOOP
+// POINTER & KEYBOARD INPUT (CLICK TO PLACE, DRAG TO ORBIT, RIGHT-DRAG TO PAN)
+// ============================================================================
+const raycaster = new THREE.Raycaster();
+const pointerNDC = new THREE.Vector2();
+let downPos = { x: 0, y: 0, button: -1 };
+
+function updateHoverFromEvent(e: PointerEvent): void {
+  const rect = renderer.domElement.getBoundingClientRect();
+  pointerNDC.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+  pointerNDC.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+
+  if (simMode !== 'build') {
+    if (hoverCell) {
+      hoverCell = null;
+      refreshGhost();
+    }
+    return;
+  }
+
+  raycaster.setFromCamera(pointerNDC, camera);
+  const hits = raycaster.intersectObject(workshop.buildPlaneMesh, false);
+  if (hits.length > 0 && hits[0]) {
+    const pt = hits[0].point;
+    const cell = worldToGridXZ(pt.x, pt.z);
+    if (cell) {
+      if (!hoverCell || hoverCell.gx !== cell.gx || hoverCell.gz !== cell.gz) {
+        hoverCell = cell;
+        refreshGhost();
+      }
+      return;
+    }
+  }
+  if (hoverCell) {
+    hoverCell = null;
+    refreshGhost();
+  }
+}
+
+function tryEraseAtPointer(): void {
+  // First try raycasting directly against 3D placed pieces so you can right-click erase on ANY floor!
+  raycaster.setFromCamera(pointerNDC, camera);
+  const pieceHits = raycaster.intersectObjects(piecesGroup.children, true);
+  for (const h of pieceHits) {
+    let cur: THREE.Object3D | null = h.object;
+    while (cur && cur.parent !== piecesGroup) cur = cur.parent;
+    const pid = cur?.userData['pieceId'];
+    if (typeof pid === 'string') {
+      for (const rt of placedMap.values()) {
+        if (rt.placed.id === pid) {
+          if (rt.placed.locked) return;
+          removePieceRuntime(rt);
+          audio.playRemove();
+          refreshGhost();
+          return;
+        }
+      }
+    }
+  }
+  // Fallback: erase piece on active floor cell
+  if (hoverCell) {
+    const occ = findPieceOccupying(hoverCell.gx, activeFloor, hoverCell.gz);
+    if (occ && !occ.placed.locked) {
+      removePieceRuntime(occ);
+      audio.playRemove();
+      refreshGhost();
+    }
+  }
+}
+
+renderer.domElement.addEventListener('pointermove', (e) => {
+  updateHoverFromEvent(e);
+});
+
+renderer.domElement.addEventListener('pointerdown', (e) => {
+  audio.unlock();
+  downPos = { x: e.clientX, y: e.clientY, button: e.button };
+  updateHoverFromEvent(e);
+});
+
+renderer.domElement.addEventListener('pointerup', (e) => {
+  const dist = Math.hypot(e.clientX - downPos.x, e.clientY - downPos.y);
+  if (dist > 6 || simMode !== 'build') return; // Dragged camera -> don't place/erase!
+
+  updateHoverFromEvent(e);
+
+  if (e.button === 2) {
+    // Quick right-click tap -> erase hovered piece!
+    tryEraseAtPointer();
+    return;
+  }
+
+  if (e.button === 0) {
+    if (selectedTool === 'erase') {
+      tryEraseAtPointer();
+      return;
+    }
+    if (!hoverCell) return;
+    if (canPlaceAt(selectedTool, hoverCell.gx, activeFloor, hoverCell.gz)) {
+      placePieceOnBoard(
+        createPlacedPiece(selectedTool, hoverCell.gx, activeFloor, hoverCell.gz, selectedRot, false),
+      );
+      particles.emitSparks(
+        gridToWorld(hoverCell.gx, activeFloor, hoverCell.gz).add(new THREE.Vector3(0, 0.35, 0)),
+        8,
+        0xffd56a,
+        2.4,
+      );
+      audio.playPlace();
+      refreshGhost();
+    } else {
+      audio.playTick(240);
+    }
+  }
+});
+
+renderer.domElement.addEventListener('contextmenu', (e) => e.preventDefault());
+
+// Button wiring
+runBtn.addEventListener('click', () => {
+  if (simMode === 'build') startSimulation();
+  else stopSimulation();
+});
+rotBtn.addEventListener('click', () => {
+  audio.unlock();
+  selectedRot = ((selectedRot + 1) % 4) as Rotation;
+  audio.playTick(840);
+  refreshGhost();
+});
+eraseBtn.addEventListener('click', () => {
+  audio.unlock();
+  selectTool(selectedTool === 'erase' ? 'straight' : 'erase');
+  audio.playTick(620);
+});
+followBtn.addEventListener('click', () => {
+  audio.unlock();
+  followCam = !followCam;
+  followBtn.classList.toggle('toggled', followCam);
+  followBtn.innerHTML = `<span>🎥 Follow Cam</span><span class="kbd">${followCam ? 'On' : 'Off'}</span>`;
+  audio.playTick(720);
+});
+clearBtn.addEventListener('click', () => {
+  audio.unlock();
+  stopSimulation();
+  clearNonLockedPieces();
+  audio.playRemove();
+  refreshGhost();
+});
+muteBtn.addEventListener('click', () => {
+  const isMuted = audio.toggleMute();
+  muteBtn.innerHTML = `<span>${isMuted ? '🔇' : '🔊'} Sound</span><span class="kbd">${isMuted ? 'Off' : 'On'}</span>`;
+});
+bannerEditBtn.addEventListener('click', () => stopSimulation());
+bannerNextBtn.addEventListener('click', () => {
+  const idx = LEVELS.findIndex((l) => l.id === currentLevel.id);
+  const next = LEVELS[idx + 1];
+  if (next) loadLevel(next);
+});
+
+// Keyboard Shortcuts + Smooth WASD Camera Movement
+const heldKeys = new Set<string>();
+window.addEventListener('keydown', (e) => {
+  if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+  const key = e.key.toLowerCase();
+  heldKeys.add(key);
+
+  if (key === ' ') {
+    e.preventDefault();
+    if (simMode === 'build') startSimulation();
+    else stopSimulation();
+  } else if (key === 'r' && simMode === 'build') {
+    audio.unlock();
+    selectedRot = ((selectedRot + 1) % 4) as Rotation;
+    audio.playTick(840);
+    refreshGhost();
+  } else if (key === 'e' && simMode === 'build') {
+    audio.unlock();
+    setActiveFloor(activeFloor + 1);
+    audio.playTick(620 + activeFloor * 80);
+  } else if (key === 'q' && simMode === 'build') {
+    audio.unlock();
+    setActiveFloor(activeFloor - 1);
+    audio.playTick(540 + activeFloor * 80);
+  } else if (key === 'x' && simMode === 'build') {
+    audio.unlock();
+    selectTool(selectedTool === 'erase' ? 'straight' : 'erase');
+    audio.playTick(600);
+  } else if (key >= '1' && key <= '9' && simMode === 'build') {
+    const def = PIECE_CATALOG[Number(key) - 1];
+    if (def && (!def.unique || currentLevel.allowMoveEndpoints)) {
+      audio.unlock();
+      selectTool(def.type);
+      audio.playTick(760);
+    }
+  }
+});
+window.addEventListener('keyup', (e) => {
+  heldKeys.delete(e.key.toLowerCase());
+});
+
+// Load default Level 1!
+loadLevel(LEVELS[0]!);
+
+// ============================================================================
+// MAIN RENDER & PHYSICS LOOP
 // ============================================================================
 const FIXED_DT = 1 / 60;
 let accumulator = 0;
-let lastFrameTime = performance.now();
+let lastTime = performance.now();
+const camForward = new THREE.Vector3();
+const camRight = new THREE.Vector3();
+const panDelta = new THREE.Vector3();
+const desiredTarget = new THREE.Vector3();
 
 function animate(now: number): void {
   requestAnimationFrame(animate);
-  const rawDt = Math.min((now - lastFrameTime) / 1000, 0.05);
-  lastFrameTime = now;
-  simTime += rawDt;
-  phaseTimer += rawDt;
+  const dt = Math.min((now - lastTime) / 1000, 0.05);
+  lastTime = now;
+  simTime += dt;
 
-  // Ambient ticking escapement
-  audio.updateAmbience(rawDt);
+  // WASD / Arrow camera pan (movable camera!)
+  panDelta.set(0, 0, 0);
+  camera.getWorldDirection(camForward);
+  camForward.y = 0;
+  if (camForward.lengthSq() > 0.001) camForward.normalize();
+  camRight.crossVectors(camForward, camera.up).normalize();
 
-  // --- State Machine ---
-  let camMode: CameraMode = phase;
-  let camTargetPos = toyPosV3;
-  let elevatorProgress = 0;
-  let forwardHint = new THREE.Vector3(0, 0, 1);
+  const panSpeed = 10.5 * dt;
+  if (heldKeys.has('w') || heldKeys.has('arrowup')) panDelta.addScaledVector(camForward, panSpeed);
+  if (heldKeys.has('s') || heldKeys.has('arrowdown')) panDelta.addScaledVector(camForward, -panSpeed);
+  if (heldKeys.has('d') || heldKeys.has('arrowright')) panDelta.addScaledVector(camRight, panSpeed);
+  if (heldKeys.has('a') || heldKeys.has('arrowleft')) panDelta.addScaledVector(camRight, -panSpeed);
+  if (panDelta.lengthSq() > 0) {
+    camera.position.add(panDelta);
+    controls.target.add(panDelta);
+  }
 
-  if (phase === 'cuckoo') {
-    // 0.0 -> 0.55s: open chalet doors & play cuckoo whistle
-    // 0.55 -> 1.65s: cuckoo bobs enthusiastically & taps the wooden toy core
-    // 1.65s: release toy into real physics!
-    if (phaseTimer > 0.2 && !cuckooSang) {
-      cuckooSang = true;
-      audio.playCuckoo();
-      particles.emitSteam(summitStartPos.clone().add(new THREE.Vector3(-0.7, 0.2, 0)), 6, {
-        speed: 1.1,
-        scale: 0.85,
-        opacity: 0.35,
-      });
-    }
-    if (phaseTimer < 1.55) {
-      tower.cuckoo.openness = Math.min(1, tower.cuckoo.openness + rawDt * 2.8);
-      tower.cuckoo.bobPhase += rawDt * 12.5;
-    } else {
-      // Launch into real cannon-es physics!
-      toyBody.type = CANNON.Body.DYNAMIC;
-      toyBody.wakeUp();
-      const s0 = sampleTrack(0.008);
-      toyBody.velocity.set(s0.tangent.x * 3.4, s0.tangent.y * 3.4, s0.tangent.z * 3.4);
-      particles.emitSparks(summitStartPos, 10, 0xffd26a, 3.2);
-      phase = 'rolling';
-      phaseTimer = 0;
-      cuckooSang = false;
-    }
-
-    toyPosV3.copy(summitStartPos);
-    toyQuat.identity();
-    forwardHint.copy(startSample.tangent);
-    updateHudStage(0, false);
-  } else if (phase === 'rolling') {
-    // Smoothly close cuckoo chalet doors after launch
-    tower.cuckoo.openness = Math.max(0, tower.cuckoo.openness - rawDt * 1.9);
-
-    // Step fixed-timestep real physics + smart guide rails
-    accumulator += rawDt;
+  // Step real 3D physics during simulation!
+  if (simMode === 'running' || simMode === 'victory') {
+    accumulator += dt;
     let steps = 0;
     while (accumulator >= FIXED_DT && steps < 4) {
-      applySmartGuideRails(FIXED_DT);
+      if (simMode === 'running') {
+        evaluateContraptionTriggers(FIXED_DT);
+      }
       world.step(FIXED_DT);
-      checkContraptionTriggers();
       accumulator -= FIXED_DT;
       steps++;
-      if ((phase as CyclePhase) !== 'rolling') break;
     }
 
-    toyPosV3.set(toyBody.position.x, toyBody.position.y, toyBody.position.z);
-    toyQuat.set(
-      toyBody.quaternion.x,
-      toyBody.quaternion.y,
-      toyBody.quaternion.z,
-      toyBody.quaternion.w,
-    );
-    const sSample = sampleTrack(currentS);
-    forwardHint.set(toyBody.velocity.x, toyBody.velocity.y, toyBody.velocity.z);
-    if (forwardHint.lengthSq() < 0.2) forwardHint.copy(sSample.tangent);
-    updateHudStage(currentS, false);
-  } else if (phase === 'bell_celebrate') {
-    // Smooth parabolic hop from bell impact into the velvet-lined gift crate on the turntable
-    const dropDur = 1.1;
-    const u = THREE.MathUtils.clamp(phaseTimer / dropDur, 0, 1);
-    const arcY = Math.sin(u * Math.PI) * 1.15;
-    toyPosV3.lerpVectors(bellStartPos, bellCrateTargetPos, u);
-    toyPosV3.y += arcY;
-    toyBody.position.set(toyPosV3.x, toyPosV3.y, toyPosV3.z);
-
-    if (u >= 1 && !crateSpawnedThisCycle) {
-      crateSpawnedThisCycle = true;
-      spawnTurntableGiftCrate();
-      particles.emitSparks(bellCrateTargetPos, 16, 0xffd26a, 3.6);
+    marbleGroup.position.set(marbleBody.position.x, marbleBody.position.y, marbleBody.position.z);
+    if (!activeRide) {
+      marbleGroup.quaternion.set(
+        marbleBody.quaternion.x,
+        marbleBody.quaternion.y,
+        marbleBody.quaternion.z,
+        marbleBody.quaternion.w,
+      );
     }
 
-    // Hold briefly to admire the bell & crate, then load a fresh wooden blank into the hoist!
-    if (phaseTimer >= 2.2) {
-      phase = 'elevator';
-      phaseTimer = 0;
-      cycleResetDone = false;
-      hoistClickTimer = 0;
-      toy.setStage('raw');
-      track.elevator.setProgress(0);
-    }
-
-    forwardHint.set(1, 0, 0);
-    updateHudStage(0.99, false);
-  } else {
-    // Stage VIII: Vertical Counterweight Brass Hoist Ascent (5.8s)
-    const ascendDur = 5.8;
-    const rawU = THREE.MathUtils.clamp(phaseTimer / ascendDur, 0, 1);
-    elevatorProgress = rawU;
-    track.elevator.setProgress(rawU);
-    track.elevator.getCageWorldPos(cagePosV3);
-
-    // Periodic brass ratchet clicks during hoist ascent
-    hoistClickTimer += rawDt;
-    if (hoistClickTimer >= 0.28 && rawU < 0.94) {
-      hoistClickTimer = 0;
-      audio.playHoistClick();
-    }
-
-    // Reset dominoes & triggers cleanly mid-ascent while tower gears take center stage
-    if (rawU >= 0.45 && !cycleResetDone) {
-      cycleResetDone = true;
-      track.resetCycle();
-    }
-
-    // In the final 0.7s of ascent, roll the fresh raw wooden core across the loading bridge to summit!
-    if (rawU < 0.88) {
-      toyPosV3.copy(cagePosV3);
-      toyPosV3.y -= 0.02;
-    } else {
-      const bridgeU = (rawU - 0.88) / 0.12;
-      const eased = bridgeU * bridgeU * (3 - 2 * bridgeU);
-      toyPosV3.lerpVectors(cagePosV3, summitStartPos, eased);
-    }
-    toyBody.position.set(toyPosV3.x, toyPosV3.y, toyPosV3.z);
-    toyQuat.identity();
-    camTargetPos = toyPosV3;
-    forwardHint.copy(startSample.tangent);
-    updateHudStage(0, true);
-
-    if (phaseTimer >= ascendDur) {
-      placeToyAtSummit();
-      phase = 'cuckoo';
-      phaseTimer = 0;
-      cuckooSang = false;
+    // 3rd-Person Follow Camera (keeps OrbitControls 100% rotatable & zoomable while tracking marble!)
+    if (followCam && (simMode === 'running' || simMode === 'victory')) {
+      desiredTarget.copy(marbleGroup.position);
+      desiredTarget.y = Math.max(0.5, desiredTarget.y + 0.2);
+      const alpha = 1 - Math.exp(-5.0 * dt);
+      const prevTarget = controls.target.clone();
+      controls.target.lerp(desiredTarget, alpha);
+      // Carry camera along smoothly with the target delta so user orbit angle & zoom are preserved!
+      const moveDelta = controls.target.clone().sub(prevTarget);
+      camera.position.add(moveDelta);
     }
   }
 
-  // Keep world stepping softly during non-rolling phases so any settling dominoes finish naturally
-  if (phase !== 'rolling') {
-    world.step(FIXED_DT, rawDt, 2);
+  // Update animations
+  workshop.update(dt, simTime);
+  for (const rt of placedMap.values()) {
+    updatePieceRuntime(rt, dt, simTime);
   }
+  particles.update(dt, simTime);
+  controls.update();
 
-  // Update visual rigs
-  toy.updateVisuals(toyPosV3, toyQuat, forwardHint, rawDt, simTime);
-  tower.update(simTime, rawDt);
-  track.update(simTime, rawDt);
-  particles.update(rawDt, simTime, tower.steamVentPositions);
-  thirdPersonCam.update(rawDt, simTime, camMode, camTargetPos, currentS, elevatorProgress);
+  // Keep ghostKey referenced cleanly
+  void ghostKey;
 
-  renderer.render(scene, thirdPersonCam.camera);
+  renderer.render(scene, camera);
 }
 
 requestAnimationFrame(animate);
 
-// Handle viewport resize cleanly
 window.addEventListener('resize', () => {
-  const w = window.innerWidth;
-  const h = window.innerHeight;
-  thirdPersonCam.resize(w / h);
-  renderer.setSize(w, h);
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
 });
