@@ -187,41 +187,43 @@ style.textContent = `
     margin-top: 0.1rem;
   }
 
-  /* Right Action Cluster (positioned neatly under the top-right Advent Badge) */
+  /* Right Action Cluster (compact 2-col tool grid neatly under the top-right Advent Badge) */
   .right-actions {
     position: fixed;
-    top: 2.7rem;
+    top: 2.55rem;
     right: 0.75rem;
     z-index: 20;
-    display: flex;
-    flex-direction: column;
-    gap: 0.4rem;
-    align-items: stretch;
-    width: 146px;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0.32rem;
+    width: 196px;
   }
   .action-btn {
     border: 1px solid rgba(226, 174, 74, 0.36);
     background: rgba(24, 18, 15, 0.84);
     color: #f4e2c2;
-    padding: 0.46rem 0.65rem;
-    border-radius: 8px;
-    font-size: 0.76rem;
+    padding: 0.38rem 0.48rem;
+    border-radius: 7px;
+    font-size: 0.7rem;
     font-weight: 600;
     cursor: pointer;
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 0.35rem;
+    gap: 0.25rem;
     transition: all 0.15s ease;
+    white-space: nowrap;
   }
   .action-btn:hover { border-color: #f6c968; background: rgba(45, 32, 22, 0.9); }
+  .action-btn:disabled { opacity: 0.38; cursor: not-allowed; }
   .action-btn.primary {
+    grid-column: 1 / -1;
     background: linear-gradient(180deg, #27b46a, #177b47);
     border-color: #6ef5ae;
     color: #071f12;
     font-weight: 800;
     font-size: 0.82rem;
-    padding: 0.56rem 0.7rem;
+    padding: 0.52rem 0.7rem;
     box-shadow: 0 4px 16px rgba(34, 190, 108, 0.35);
   }
   .action-btn.primary:hover { filter: brightness(1.08); }
@@ -438,9 +440,13 @@ controls.maxDistance = 30;
 controls.target.set(0, 1.4, 0);
 controls.mouseButtons = {
   LEFT: THREE.MOUSE.ROTATE,
-  MIDDLE: THREE.MOUSE.DOLLY,
+  MIDDLE: THREE.MOUSE.ROTATE,
   RIGHT: THREE.MOUSE.PAN,
 };
+// Prevent browser middle-click autoscroll icon so middle-mouse drag smoothly rotates the 3D scene
+renderer.domElement.addEventListener('mousedown', (e) => {
+  if (e.button === 1) e.preventDefault();
+});
 
 // ============================================================================
 // CORE ENGINE OBJECTS (WORKSHOP, PHYSICS, PARTICLES, AUDIO, MARBLE)
@@ -578,7 +584,7 @@ interface KinematicRide {
 let simMode: SimMode = 'build';
 let currentLevel: LevelDef = LEVELS[0]!;
 let activeFloor = 1; // 0..5 (displayed Floor 1..6)
-let selectedTool: PieceType | 'erase' = 'straight';
+let selectedTool: PieceType | 'erase' | 'move' = 'straight';
 let selectedRot: Rotation = 3; // Facing +X by default
 let selectedSpinDir: 1 | -1 = -1; // Cog 90° spin: -1 = CCW, +1 = CW
 let followCam = true;
@@ -588,6 +594,33 @@ let activeRide: KinematicRide | null = null;
 let hoverCell: { gx: number; gz: number } | null = null;
 let ghostObj: THREE.Group | null = null;
 let ghostKey = '';
+
+// Currently lifted piece while using the Move tool (M)
+let movingPiece: {
+  original: PlacedPiece;
+  snapshotBeforeLift: PlacedPiece[];
+} | null = null;
+
+// Undo history stack (stores board snapshots before each edit)
+const MAX_UNDO = 60;
+const undoStack: PlacedPiece[][] = [];
+
+function snapshotBoard(): PlacedPiece[] {
+  return Array.from(placedMap.values()).map((rt) => ({ ...rt.placed }));
+}
+
+function pushUndoSnapshot(snap?: PlacedPiece[]): void {
+  undoStack.push(snap ?? snapshotBoard());
+  if (undoStack.length > MAX_UNDO) undoStack.shift();
+  updateUndoBtn();
+}
+
+function restoreBoardSnapshot(snap: PlacedPiece[]): void {
+  clearAllPieces();
+  for (const p of snap) {
+    placePieceOnBoard({ ...p });
+  }
+}
 
 const placedMap = new Map<string, PieceRuntime>();
 const bumperBodyMap = new Map<number, PieceRuntime>();
@@ -716,11 +749,11 @@ for (let fl = MAX_LEVELS - 1; fl >= 0; fl--) {
 }
 const floorHint = document.createElement('div');
 floorHint.className = 'floor-keys';
-floorHint.textContent = 'E ▲ / Q ▼';
+floorHint.textContent = '1–6 · Q/E';
 floorRail.appendChild(floorHint);
 app.appendChild(floorRail);
 
-// Right Action Buttons
+// Right Action Buttons (compact 2-col layout under Release)
 const rightActions = document.createElement('div');
 rightActions.className = 'right-actions';
 
@@ -732,35 +765,53 @@ runBtn.innerHTML = `<span>▶ Release</span><span class="kbd">Space</span>`;
 const rotBtn = document.createElement('button');
 rotBtn.type = 'button';
 rotBtn.className = 'action-btn';
-rotBtn.innerHTML = `<span>↻ Rotate 90°</span><span class="kbd">R</span>`;
+rotBtn.title = 'Rotate piece 90° clockwise (R)';
+rotBtn.innerHTML = `<span>↻ Rotate</span><span class="kbd">R</span>`;
+
+const moveBtn = document.createElement('button');
+moveBtn.type = 'button';
+moveBtn.className = 'action-btn';
+moveBtn.title = 'Pick up and relocate any placed piece, including Start & Goal (M)';
+moveBtn.innerHTML = `<span>✥ Move</span><span class="kbd">M</span>`;
+
+const eraseBtn = document.createElement('button');
+eraseBtn.type = 'button';
+eraseBtn.className = 'action-btn';
+eraseBtn.title = 'Erase pieces (X or Right-Click)';
+eraseBtn.innerHTML = `<span>✕ Erase</span><span class="kbd">X</span>`;
+
+const undoBtn = document.createElement('button');
+undoBtn.type = 'button';
+undoBtn.className = 'action-btn';
+undoBtn.title = 'Undo last edit (Ctrl+Z)';
+undoBtn.innerHTML = `<span>↶ Undo</span><span class="kbd">^Z</span>`;
+undoBtn.disabled = true;
 
 const flipBtn = document.createElement('button');
 flipBtn.type = 'button';
 flipBtn.className = 'action-btn';
 flipBtn.title = 'Reverse Cog 90° spin direction (or hover a placed Cog and press F)';
-flipBtn.innerHTML = `<span>⇄ Cog Spin</span><span class="kbd">CCW · F</span>`;
-
-const eraseBtn = document.createElement('button');
-eraseBtn.type = 'button';
-eraseBtn.className = 'action-btn';
-eraseBtn.innerHTML = `<span>✕ Eraser</span><span class="kbd">X</span>`;
-
-const followBtn = document.createElement('button');
-followBtn.type = 'button';
-followBtn.className = 'action-btn toggled';
-followBtn.innerHTML = `<span>🎥 Follow Cam</span><span class="kbd">On</span>`;
+flipBtn.innerHTML = `<span>⇄ Spin</span><span class="kbd">CCW</span>`;
 
 const clearBtn = document.createElement('button');
 clearBtn.type = 'button';
 clearBtn.className = 'action-btn';
-clearBtn.innerHTML = `<span>↺ Reset Grid</span>`;
+clearBtn.title = 'Clear removable tracks (keeps Start & Goal)';
+clearBtn.innerHTML = `<span>↺ Clear</span>`;
+
+const followBtn = document.createElement('button');
+followBtn.type = 'button';
+followBtn.className = 'action-btn toggled';
+followBtn.title = 'Toggle 3rd-person marble Follow Cam';
+followBtn.innerHTML = `<span>🎥 Cam</span><span class="kbd">On</span>`;
 
 const muteBtn = document.createElement('button');
 muteBtn.type = 'button';
 muteBtn.className = 'action-btn';
-muteBtn.innerHTML = `<span>🔊 Sound</span><span class="kbd">On</span>`;
+muteBtn.title = 'Toggle sound effects';
+muteBtn.innerHTML = `<span>🔊 SFX</span><span class="kbd">On</span>`;
 
-rightActions.append(runBtn, rotBtn, flipBtn, eraseBtn, followBtn, clearBtn, muteBtn);
+rightActions.append(runBtn, rotBtn, moveBtn, eraseBtn, undoBtn, flipBtn, clearBtn, followBtn, muteBtn);
 app.appendChild(rightActions);
 
 // Bottom Piece Palette Dock
@@ -832,6 +883,35 @@ function showFailedBanner(msg: string): void {
 // ============================================================================
 // UI SYNC & GHOST PREVIEW
 // ============================================================================
+function updateUndoBtn(): void {
+  undoBtn.disabled = simMode !== 'build' || undoStack.length === 0;
+}
+
+function cancelActiveMove(): void {
+  if (!movingPiece) return;
+  placePieceOnBoard({ ...movingPiece.original });
+  movingPiece = null;
+  refreshGhost();
+  updatePaletteInfo();
+}
+
+function performUndo(): void {
+  if (simMode !== 'build') return;
+  if (movingPiece) {
+    cancelActiveMove();
+    audio.playTick(540);
+    return;
+  }
+  const prev = undoStack.pop();
+  if (!prev) return;
+  audio.unlock();
+  restoreBoardSnapshot(prev);
+  audio.playRemove();
+  updateUndoBtn();
+  refreshGhost();
+  updatePaletteInfo();
+}
+
 function updatePaletteInfo(): void {
   const isBuild = simMode === 'build';
   paletteDock.style.opacity = isBuild ? '1' : '0.42';
@@ -839,25 +919,38 @@ function updatePaletteInfo(): void {
   floorRail.style.opacity = isBuild ? '1' : '0.45';
   floorRail.style.pointerEvents = isBuild ? 'auto' : 'none';
   rotBtn.disabled = !isBuild;
+  moveBtn.disabled = !isBuild;
   flipBtn.disabled = !isBuild;
   eraseBtn.disabled = !isBuild;
+  updateUndoBtn();
 
   if (simMode === 'running') {
     paletteInfoEl.textContent =
-      'Simulation running — Drag to orbit camera · Scroll to zoom · Space to return to Build Mode';
+      'Simulation running — Middle/Left-Drag: Orbit · Scroll: Zoom · Space: Build Mode';
+    return;
+  }
+  if (movingPiece) {
+    const def = PIECE_DEF_MAP.get(movingPiece.original.type);
+    paletteInfoEl.textContent = `Moving ${def?.name ?? 'piece'} — Click a cell to place · 1–6: Floor · R: Rotate · Esc/Right-Click: Cancel`;
+    return;
+  }
+  if (selectedTool === 'move') {
+    paletteInfoEl.textContent =
+      'Move Tool — Click any placed piece (including Start & Goal!) to pick up and relocate · Middle-Drag: Orbit';
     return;
   }
   if (selectedTool === 'erase') {
     paletteInfoEl.textContent =
-      'Eraser active — Click any unlocked piece to remove · Right-Drag to pan · Left-Drag to orbit';
+      'Eraser active — Click any piece to remove · Ctrl+Z: Undo · Middle-Drag: Orbit · Right-Drag: Pan';
     return;
   }
   const def = PIECE_DEF_MAP.get(selectedTool);
   const label = def ? `${def.name} — ${def.hint}` : '';
-  paletteInfoEl.textContent = `${label} · [Click: Place · R: Rotate · Q/E: Floor · Drag: Orbit]`;
+  paletteInfoEl.textContent = `${label} · [1–6: Floor · R: Rotate · M: Move · Ctrl+Z: Undo · Mid-Drag: Orbit]`;
 }
 
-function selectTool(tool: PieceType | 'erase'): void {
+function selectTool(tool: PieceType | 'erase' | 'move'): void {
+  if (movingPiece) cancelActiveMove();
   selectedTool = tool;
   for (const [type, btn] of pieceButtons) {
     btn.classList.toggle('active', tool === type);
@@ -865,6 +958,7 @@ function selectTool(tool: PieceType | 'erase'): void {
     btn.disabled = Boolean(def?.unique && !currentLevel.allowMoveEndpoints);
   }
   eraseBtn.classList.toggle('toggled', tool === 'erase');
+  moveBtn.classList.toggle('toggled', tool === 'move');
   updateFlipBtnLabel();
   refreshGhost();
   updatePaletteInfo();
@@ -885,11 +979,18 @@ function refreshGhost(): void {
     ghostObj = null;
   }
   ghostKey = '';
-  if (simMode !== 'build' || selectedTool === 'erase' || !hoverCell) return;
+  if (simMode !== 'build' || !hoverCell) return;
 
-  const valid = canPlaceAt(selectedTool, hoverCell.gx, activeFloor, hoverCell.gz);
-  ghostKey = `${selectedTool}_${hoverCell.gx}_${activeFloor}_${hoverCell.gz}_${selectedRot}_${selectedSpinDir}_${valid}`;
-  ghostObj = buildGhostVisual(selectedTool, mats, valid, selectedSpinDir);
+  const ghostType: PieceType | null = movingPiece
+    ? movingPiece.original.type
+    : selectedTool !== 'erase' && selectedTool !== 'move'
+      ? selectedTool
+      : null;
+  if (!ghostType) return;
+
+  const valid = canPlaceAt(ghostType, hoverCell.gx, activeFloor, hoverCell.gz);
+  ghostKey = `${ghostType}_${hoverCell.gx}_${activeFloor}_${hoverCell.gz}_${selectedRot}_${selectedSpinDir}_${valid}`;
+  ghostObj = buildGhostVisual(ghostType, mats, valid, selectedSpinDir);
   ghostObj.position.copy(gridToWorld(hoverCell.gx, activeFloor, hoverCell.gz));
   ghostObj.rotation.y = rotToYaw(selectedRot);
   scene.add(ghostObj);
@@ -925,6 +1026,8 @@ function renderLevelTabs(): void {
 }
 
 function loadLevel(level: LevelDef): void {
+  if (movingPiece) movingPiece = null;
+  undoStack.length = 0;
   stopSimulation();
   currentLevel = level;
   activeCategory = level.category;
@@ -938,12 +1041,13 @@ function loadLevel(level: LevelDef): void {
   renderLevelTabs();
 
   // Ensure selected tool isn't locked endpoint
-  if (selectedTool !== 'erase') {
+  if (selectedTool !== 'erase' && selectedTool !== 'move') {
     const def = PIECE_DEF_MAP.get(selectedTool);
     if (def?.unique && !level.allowMoveEndpoints) selectedTool = 'straight';
   }
   setActiveFloor(level.defaultFloor);
   selectTool(selectedTool);
+  updateUndoBtn();
   hideBanner();
 
   // Smoothly frame the workbench nicely
@@ -975,6 +1079,7 @@ for (const m of MODE_CATEGORIES) {
 // SIMULATION ENGINE (RELEASE / RESET / REAL PHYSICS + VERTICAL CONTRAPTIONS)
 // ============================================================================
 function startSimulation(): void {
+  if (movingPiece) cancelActiveMove();
   audio.unlock();
   let startPiece: PieceRuntime | null = null;
   for (const rt of placedMap.values()) {
@@ -1616,25 +1721,31 @@ function findPieceAtPointer(): PieceRuntime | null {
 
 function updateFlipBtnLabel(): void {
   const dirLabel = selectedSpinDir === -1 ? 'CCW' : 'CW';
-  flipBtn.innerHTML = `<span>⇄ Cog Spin</span><span class="kbd">${dirLabel} · F</span>`;
-  flipBtn.classList.toggle('toggled', selectedTool === 'bumper');
+  flipBtn.innerHTML = `<span>⇄ Spin</span><span class="kbd">${dirLabel}</span>`;
+  flipBtn.classList.toggle(
+    'toggled',
+    selectedTool === 'bumper' || movingPiece?.original.type === 'bumper',
+  );
 }
 
 function handleFlipSpin(): void {
   if (simMode !== 'build') return;
   audio.unlock();
-  // If pointer is over an already-placed Cog 90° piece, flip its spin live in-place!
-  const hit = findPieceAtPointer();
-  if (hit && hit.placed.type === 'bumper') {
-    const next = toggleBumperSpin(hit);
-    selectedSpinDir = next;
-    updateFlipBtnLabel();
-    const pos = gridToWorld(hit.placed.gx, hit.placed.gy, hit.placed.gz);
-    particles.emitSparks(pos.add(new THREE.Vector3(0, 0.45, 0)), 10, 0xffd56a, 2.8);
-    audio.playTick(next === -1 ? 820 : 660);
-    return;
+  // If pointer is over an already-placed Cog 90° piece (and not carrying a piece), flip its spin live in-place!
+  if (!movingPiece) {
+    const hit = findPieceAtPointer();
+    if (hit && hit.placed.type === 'bumper') {
+      pushUndoSnapshot();
+      const next = toggleBumperSpin(hit);
+      selectedSpinDir = next;
+      updateFlipBtnLabel();
+      const pos = gridToWorld(hit.placed.gx, hit.placed.gy, hit.placed.gz);
+      particles.emitSparks(pos.add(new THREE.Vector3(0, 0.45, 0)), 10, 0xffd56a, 2.8);
+      audio.playTick(next === -1 ? 820 : 660);
+      return;
+    }
   }
-  // Otherwise flip the placement spin direction for the next Cog 90°
+  // Otherwise flip the placement spin direction for the next/carried Cog 90°
   selectedSpinDir = selectedSpinDir === -1 ? 1 : -1;
   updateFlipBtnLabel();
   audio.playTick(selectedSpinDir === -1 ? 820 : 660);
@@ -1644,6 +1755,7 @@ function handleFlipSpin(): void {
 function tryEraseAtPointer(): void {
   const occ = findPieceAtPointer();
   if (occ && !occ.placed.locked) {
+    pushUndoSnapshot();
     removePieceRuntime(occ);
     audio.playRemove();
     refreshGhost();
@@ -1667,20 +1779,83 @@ renderer.domElement.addEventListener('pointerup', (e) => {
   updateHoverFromEvent(e);
 
   if (e.button === 2) {
-    // Quick right-click tap -> erase hovered piece!
+    // If holding a piece with Move tool, quick right-click cancels the move cleanly!
+    if (movingPiece) {
+      cancelActiveMove();
+      audio.playTick(540);
+      return;
+    }
+    // Otherwise quick right-click tap -> erase hovered piece!
     tryEraseAtPointer();
     return;
   }
 
   if (e.button === 0) {
+    // 1. Dropping a currently lifted piece from the Move tool!
+    if (movingPiece) {
+      if (!hoverCell) return;
+      const orig = movingPiece.original;
+      if (canPlaceAt(orig.type, hoverCell.gx, activeFloor, hoverCell.gz)) {
+        const snap = movingPiece.snapshotBeforeLift;
+        movingPiece = null;
+        pushUndoSnapshot(snap);
+        placePieceOnBoard(
+          createPlacedPiece(
+            orig.type,
+            hoverCell.gx,
+            activeFloor,
+            hoverCell.gz,
+            selectedRot,
+            Boolean(orig.locked),
+            orig.type === 'bumper' ? selectedSpinDir : undefined,
+          ),
+        );
+        particles.emitSparks(
+          gridToWorld(hoverCell.gx, activeFloor, hoverCell.gz).add(new THREE.Vector3(0, 0.35, 0)),
+          10,
+          0x62f2a2,
+          2.8,
+        );
+        audio.playPlace();
+        refreshGhost();
+        updatePaletteInfo();
+      } else {
+        audio.playTick(240);
+      }
+      return;
+    }
+
+    // 2. Picking up any placed piece (including Start & Goal!) with Move tool
+    if (selectedTool === 'move') {
+      const hit = findPieceAtPointer();
+      if (hit) {
+        const snap = snapshotBoard();
+        const orig = { ...hit.placed };
+        removePieceRuntime(hit);
+        selectedRot = orig.rot;
+        if (orig.type === 'bumper' && orig.spinDir) {
+          selectedSpinDir = orig.spinDir;
+          updateFlipBtnLabel();
+        }
+        movingPiece = { original: orig, snapshotBeforeLift: snap };
+        setActiveFloor(orig.gy);
+        audio.playTick(760);
+        updatePaletteInfo();
+        refreshGhost();
+      }
+      return;
+    }
+
     if (selectedTool === 'erase') {
       tryEraseAtPointer();
       return;
     }
+
     // Left-clicking an existing Cog 90° while Cog 90° is selected reverses its spin in-place!
     if (selectedTool === 'bumper') {
       const hit = findPieceAtPointer();
       if (hit && hit.placed.type === 'bumper') {
+        pushUndoSnapshot();
         const next = toggleBumperSpin(hit);
         selectedSpinDir = next;
         updateFlipBtnLabel();
@@ -1690,8 +1865,10 @@ renderer.domElement.addEventListener('pointerup', (e) => {
         return;
       }
     }
+
     if (!hoverCell) return;
     if (canPlaceAt(selectedTool, hoverCell.gx, activeFloor, hoverCell.gz)) {
+      pushUndoSnapshot();
       placePieceOnBoard(
         createPlacedPiece(
           selectedTool,
@@ -1730,6 +1907,14 @@ rotBtn.addEventListener('click', () => {
   audio.playTick(840);
   refreshGhost();
 });
+moveBtn.addEventListener('click', () => {
+  audio.unlock();
+  selectTool(selectedTool === 'move' ? 'straight' : 'move');
+  audio.playTick(700);
+});
+undoBtn.addEventListener('click', () => {
+  performUndo();
+});
 flipBtn.addEventListener('click', () => {
   handleFlipSpin();
 });
@@ -1742,19 +1927,31 @@ followBtn.addEventListener('click', () => {
   audio.unlock();
   followCam = !followCam;
   followBtn.classList.toggle('toggled', followCam);
-  followBtn.innerHTML = `<span>🎥 Follow Cam</span><span class="kbd">${followCam ? 'On' : 'Off'}</span>`;
+  followBtn.innerHTML = `<span>🎥 Cam</span><span class="kbd">${followCam ? 'On' : 'Off'}</span>`;
   audio.playTick(720);
 });
 clearBtn.addEventListener('click', () => {
   audio.unlock();
+  if (movingPiece) cancelActiveMove();
   stopSimulation();
-  clearNonLockedPieces();
-  audio.playRemove();
-  refreshGhost();
+  // Keep Start & Goal intact while clearing all other pieces (and record Undo snapshot!)
+  const hasRemovable = Array.from(placedMap.values()).some(
+    (rt) => rt.placed.type !== 'start' && rt.placed.type !== 'goal',
+  );
+  if (hasRemovable) {
+    pushUndoSnapshot();
+    for (const rt of Array.from(placedMap.values())) {
+      if (rt.placed.type !== 'start' && rt.placed.type !== 'goal') {
+        removePieceRuntime(rt);
+      }
+    }
+    audio.playRemove();
+    refreshGhost();
+  }
 });
 muteBtn.addEventListener('click', () => {
   const isMuted = audio.toggleMute();
-  muteBtn.innerHTML = `<span>${isMuted ? '🔇' : '🔊'} Sound</span><span class="kbd">${isMuted ? 'Off' : 'On'}</span>`;
+  muteBtn.innerHTML = `<span>${isMuted ? '🔇' : '🔊'} SFX</span><span class="kbd">${isMuted ? 'Off' : 'On'}</span>`;
 });
 bannerEditBtn.addEventListener('click', () => stopSimulation());
 bannerNextBtn.addEventListener('click', () => {
@@ -1771,7 +1968,13 @@ window.addEventListener('keydown', (e) => {
   const key = e.key.toLowerCase();
   heldKeys.add(key);
 
-  if (key === ' ') {
+  if ((e.ctrlKey || e.metaKey) && key === 'z' && simMode === 'build') {
+    e.preventDefault();
+    performUndo();
+  } else if (key === 'escape' && movingPiece) {
+    cancelActiveMove();
+    audio.playTick(540);
+  } else if (key === ' ') {
     e.preventDefault();
     if (simMode === 'build') startSimulation();
     else stopSimulation();
@@ -1780,6 +1983,10 @@ window.addEventListener('keydown', (e) => {
     selectedRot = ((selectedRot + 1) % 4) as Rotation;
     audio.playTick(840);
     refreshGhost();
+  } else if (key === 'm' && simMode === 'build') {
+    audio.unlock();
+    selectTool(selectedTool === 'move' ? 'straight' : 'move');
+    audio.playTick(700);
   } else if (key === 'f' && simMode === 'build') {
     handleFlipSpin();
   } else if (key === 'e' && simMode === 'build') {
@@ -1794,13 +2001,12 @@ window.addEventListener('keydown', (e) => {
     audio.unlock();
     selectTool(selectedTool === 'erase' ? 'straight' : 'erase');
     audio.playTick(600);
-  } else if (key >= '1' && key <= '9' && simMode === 'build') {
-    const def = PIECE_CATALOG[Number(key) - 1];
-    if (def && (!def.unique || currentLevel.allowMoveEndpoints)) {
-      audio.unlock();
-      selectTool(def.type);
-      audio.playTick(760);
-    }
+  } else if (key >= '1' && key <= String(MAX_LEVELS) && simMode === 'build') {
+    // Number keys 1-6 switch directly to Floor 1-6!
+    audio.unlock();
+    const targetFloor = Number(key) - 1;
+    setActiveFloor(targetFloor);
+    audio.playTick(560 + targetFloor * 90);
   }
 });
 window.addEventListener('keyup', (e) => {
