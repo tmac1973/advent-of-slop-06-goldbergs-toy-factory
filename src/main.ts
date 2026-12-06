@@ -23,6 +23,10 @@ import { createWorkshopMaterials } from './textures';
 import { buildWorkshopArena } from './workshop';
 import {
   GRAVITY_Y,
+  SEESAW_FLIGHT_TIME,
+  SEESAW_FWD_SPEED,
+  SEESAW_LAUNCH_Z,
+  SEESAW_UP_SPEED,
   SPRING_FWD_SPEED,
   SPRING_UP_SPEED,
   buildGhostVisual,
@@ -254,9 +258,10 @@ style.textContent = `
     max-width: 96vw;
   }
   .piece-btn {
+    position: relative;
     flex: 0 0 auto;
-    min-width: 66px;
-    padding: 0.34rem 0.42rem;
+    min-width: 58px;
+    padding: 0.32rem 0.34rem;
     border-radius: 8px;
     border: 1px solid rgba(226, 174, 74, 0.26);
     background: rgba(34, 25, 20, 0.85);
@@ -265,8 +270,27 @@ style.textContent = `
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 0.14rem;
+    gap: 0.12rem;
     transition: all 0.14s ease;
+  }
+  .piece-btn.relay {
+    border-color: rgba(235, 134, 68, 0.58);
+    background: rgba(52, 27, 18, 0.88);
+    padding-top: 0.55rem;
+  }
+  .piece-btn.relay::after {
+    content: 'RELAY';
+    position: absolute;
+    top: 2px;
+    left: 50%;
+    transform: translateX(-50%);
+    font-size: 0.42rem;
+    font-weight: 800;
+    letter-spacing: 0.06em;
+    padding: 0.03rem 0.24rem;
+    border-radius: 3px;
+    background: #c9582b;
+    color: #fff2e6;
   }
   .piece-btn:hover {
     border-color: #f6c968;
@@ -285,12 +309,12 @@ style.textContent = `
     transform: none;
   }
   .piece-icon {
-    font-size: 1.05rem;
+    font-size: 1.0rem;
     line-height: 1.1;
     font-weight: 700;
   }
   .piece-name {
-    font-size: 0.64rem;
+    font-size: 0.6rem;
     font-weight: 700;
     white-space: nowrap;
   }
@@ -298,7 +322,7 @@ style.textContent = `
   /* Victory & Status Banner */
   .banner {
     position: fixed;
-    top: 4.9rem;
+    top: 6.4rem;
     left: 50%;
     transform: translateX(-50%);
     z-index: 30;
@@ -499,7 +523,7 @@ scene.add(piecesGroup);
 const spentMarblesGroup = new THREE.Group();
 scene.add(spentMarblesGroup);
 
-function spawnSpentMarbleAt(pos: THREE.Vector3, quat: THREE.Quaternion): void {
+function spawnSpentMarbleAt(pos: THREE.Vector3, quat: THREE.Quaternion): THREE.Group {
   const clone = new THREE.Group();
   clone.position.copy(pos);
   clone.quaternion.copy(quat);
@@ -513,6 +537,7 @@ function spawnSpentMarbleAt(pos: THREE.Vector3, quat: THREE.Quaternion): void {
   b.rotation.x = Math.PI / 2;
   clone.add(b);
   spentMarblesGroup.add(clone);
+  return clone;
 }
 
 // ============================================================================
@@ -521,10 +546,11 @@ function spawnSpentMarbleAt(pos: THREE.Vector3, quat: THREE.Quaternion): void {
 type SimMode = 'build' | 'running' | 'victory' | 'failed';
 
 interface KinematicRide {
-  kind: 'lift' | 'corkscrew' | 'domino_relay';
+  kind: 'lift' | 'corkscrew' | 'domino_relay' | 'pendulum_relay' | 'seesaw_relay' | 'pulley_relay';
   rt: PieceRuntime;
   elapsed: number;
   duration: number;
+  parkedMarble?: THREE.Group;
 }
 
 let simMode: SimMode = 'build';
@@ -720,7 +746,7 @@ const pieceButtons = new Map<PieceType, HTMLButtonElement>();
 for (const def of PIECE_CATALOG) {
   const btn = document.createElement('button');
   btn.type = 'button';
-  btn.className = 'piece-btn';
+  btn.className = def.isRelay ? 'piece-btn relay' : 'piece-btn';
   btn.innerHTML = `<span class="piece-icon">${def.badge}</span><span class="piece-name">${def.shortName}</span>`;
   btn.title = `${def.name}: ${def.hint}`;
   btn.addEventListener('click', () => {
@@ -1025,7 +1051,7 @@ function evaluateContraptionTriggers(dt: number): void {
         particles.emitSparks(tmpWorldPos, 12, 0xffcf55, 3.8);
         activeRide = null;
       }
-    } else {
+    } else if (kind === 'domino_relay') {
       // Domino Relay: incoming marble stopped at entry; 3 copper dominoes cascade & launch waiting exit Relay Marble!
       const doms = rt.dominoes ?? [];
       for (let i = 0; i < doms.length; i++) {
@@ -1065,6 +1091,109 @@ function evaluateContraptionTriggers(dt: number): void {
         marbleBody.wakeUp();
         particles.emitSparks(tmpWorldPos, 14, 0xffd564, 4.0);
         audio.playDomino(3);
+        activeRide = null;
+      }
+    } else if (kind === 'pendulum_relay') {
+      // Cocked brass hammer swings down and CLANGS into the waiting far-end Relay Marble!
+      const swing = u * u;
+      if (rt.hammerPivot) {
+        rt.hammerPivot.rotation.x = THREE.MathUtils.lerp(1.08, -0.24, swing);
+      }
+      tmpLocalPos.set(0, DECK_THICK + MARBLE_RADIUS + 0.15, THREE.MathUtils.lerp(-0.4, 0.66, u));
+      tmpWorldPos.copy(tmpLocalPos).applyQuaternion(q).add(origin);
+      marbleBody.position.set(tmpWorldPos.x, tmpWorldPos.y, tmpWorldPos.z);
+
+      if (u >= 1) {
+        if (rt.relayMarble) rt.relayMarble.visible = false;
+        rt.relayState = 'launched';
+        tmpLocalPos.set(0, DECK_THICK + MARBLE_RADIUS + 0.03, 0.72);
+        tmpWorldPos.copy(tmpLocalPos).applyQuaternion(q).add(origin);
+        marbleGroup.visible = true;
+        marbleBody.type = CANNON.Body.DYNAMIC;
+        marbleBody.position.set(tmpWorldPos.x, tmpWorldPos.y, tmpWorldPos.z);
+        marbleBody.velocity.set(fwd.dx * 7.6, 0.1, fwd.dz * 7.6);
+        marbleBody.angularVelocity.set(0, 0, 0);
+        marbleBody.wakeUp();
+        particles.emitSparks(tmpWorldPos, 20, 0xffd75e, 5.2);
+        audio.playHammerStrike();
+        activeRide = null;
+      }
+    } else if (kind === 'seesaw_relay') {
+      // Teeter-totter snaps up, parking near marble in the lowered cup and catapulting far Relay Marble UP +1 floor!
+      const flip = u * u * (3 - 2 * u);
+      const tilt = THREE.MathUtils.lerp(-0.26, 0.34, flip);
+      if (rt.seesawPivot) {
+        rt.seesawPivot.rotation.x = tilt;
+      }
+      if (activeRide.parkedMarble) {
+        // Keep parked incoming marble nestled smoothly inside the dipping near (-Z) cup!
+        const cupY = DECK_THICK + 0.36 + 0.12 + MARBLE_RADIUS - Math.sin(tilt) * 0.64;
+        tmpLocalPos.set(0, cupY, -0.64);
+        tmpWorldPos.copy(tmpLocalPos).applyQuaternion(q).add(origin);
+        activeRide.parkedMarble.position.copy(tmpWorldPos);
+      }
+      tmpLocalPos.set(0, DECK_THICK + MARBLE_RADIUS + 0.25, THREE.MathUtils.lerp(-0.4, SEESAW_LAUNCH_Z, u));
+      tmpWorldPos.copy(tmpLocalPos).applyQuaternion(q).add(origin);
+      marbleBody.position.set(tmpWorldPos.x, tmpWorldPos.y, tmpWorldPos.z);
+
+      if (u >= 1) {
+        if (rt.relayMarble) rt.relayMarble.visible = false;
+        rt.relayState = 'launched';
+        tmpLocalPos.set(0, DECK_THICK + MARBLE_RADIUS + 0.08, SEESAW_LAUNCH_Z);
+        tmpWorldPos.copy(tmpLocalPos).applyQuaternion(q).add(origin);
+        marbleGroup.visible = true;
+        marbleBody.type = CANNON.Body.DYNAMIC;
+        marbleBody.position.set(tmpWorldPos.x, tmpWorldPos.y, tmpWorldPos.z);
+        marbleBody.velocity.set(
+          fwd.dx * SEESAW_FWD_SPEED,
+          SEESAW_UP_SPEED,
+          fwd.dz * SEESAW_FWD_SPEED,
+        );
+        marbleBody.angularVelocity.set(0, 0, 0);
+        marbleBody.wakeUp();
+        airborneUntil = simTime + SEESAW_FLIGHT_TIME;
+        particles.emitSparks(tmpWorldPos, 20, 0xffbe55, 5.0);
+        particles.emitSteam(tmpWorldPos, 5, { speed: 1.1, scale: 0.7, opacity: 0.35 });
+        audio.playSeesawFlip();
+        activeRide = null;
+      }
+    } else if (kind === 'pulley_relay') {
+      // Weighted bottom catch bucket drops, spinning overhead brass pulley wheel to yank open upper gate (+2 floors)!
+      const eased = u * u * (3 - 2 * u);
+      const bucketY = THREE.MathUtils.lerp(DECK_THICK + 0.28, DECK_THICK + 0.04, eased);
+      if (rt.pulleyBucket) rt.pulleyBucket.position.y = bucketY;
+      if (rt.pulleyWheel) rt.pulleyWheel.rotation.z = eased * Math.PI * 3.5;
+      if (rt.pulleyGate) {
+        const gateU = THREE.MathUtils.clamp((u - 0.35) / 0.55, 0, 1);
+        rt.pulleyGate.rotation.x = -gateU * 1.48;
+      }
+      if (activeRide.parkedMarble) {
+        tmpLocalPos.set(0, bucketY + 0.05, -0.18);
+        tmpWorldPos.copy(tmpLocalPos).applyQuaternion(q).add(origin);
+        activeRide.parkedMarble.position.copy(tmpWorldPos);
+      }
+
+      // Smoothly glide Follow Cam straight UP the pulley cable to the upper waiting marble!
+      tmpLocalPos.set(
+        0,
+        THREE.MathUtils.lerp(DECK_THICK + 0.4, 2 * LEVEL_H + DECK_THICK + MARBLE_RADIUS, eased),
+        THREE.MathUtils.lerp(-0.18, 0.25, eased),
+      );
+      tmpWorldPos.copy(tmpLocalPos).applyQuaternion(q).add(origin);
+      marbleBody.position.set(tmpWorldPos.x, tmpWorldPos.y, tmpWorldPos.z);
+
+      if (u >= 1) {
+        if (rt.relayMarble) rt.relayMarble.visible = false;
+        rt.relayState = 'launched';
+        tmpLocalPos.set(0, 2 * LEVEL_H + DECK_THICK + MARBLE_RADIUS + 0.03, 0.38);
+        tmpWorldPos.copy(tmpLocalPos).applyQuaternion(q).add(origin);
+        marbleGroup.visible = true;
+        marbleBody.type = CANNON.Body.DYNAMIC;
+        marbleBody.position.set(tmpWorldPos.x, tmpWorldPos.y, tmpWorldPos.z);
+        marbleBody.velocity.set(fwd.dx * 4.8, 0.08, fwd.dz * 4.8);
+        marbleBody.angularVelocity.set(0, 0, 0);
+        marbleBody.wakeUp();
+        particles.emitSparks(tmpWorldPos, 16, 0xffd564, 4.2);
         activeRide = null;
       }
     }
@@ -1262,7 +1391,6 @@ function evaluateContraptionTriggers(dt: number): void {
       Math.abs(localX) < 0.55
     ) {
       rt.relayState = 'cascading';
-      // Park a visible copy of the incoming marble right where it hit Domino #1
       const parkPos = new THREE.Vector3(mx, my, mz);
       const parkQuat = new THREE.Quaternion(
         marbleBody.quaternion.x,
@@ -1272,12 +1400,86 @@ function evaluateContraptionTriggers(dt: number): void {
       );
       spawnSpentMarbleAt(parkPos, parkQuat);
 
-      // Hand off active marble to the cascading domino wave -> far-end Relay Marble!
       marbleGroup.visible = false;
       marbleBody.type = CANNON.Body.KINEMATIC;
       marbleBody.velocity.set(0, 0, 0);
       marbleBody.angularVelocity.set(0, 0, 0);
       activeRide = { kind: 'domino_relay', rt, elapsed: 0, duration: 0.44 };
+      return;
+    }
+
+    // 8. PENDULUM HAMMER RELAY — parks incoming marble at latch, drops brass mallet, blasts waiting marble!
+    if (
+      p.type === 'pendulum' &&
+      rt.relayState === 'ready' &&
+      dy > 0 &&
+      dy < 0.9 &&
+      localZ > -0.95 &&
+      localZ < 0.15 &&
+      Math.abs(localX) < 0.55
+    ) {
+      rt.relayState = 'cascading';
+      const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), rotToYaw(p.rot));
+      const latchWorld = new THREE.Vector3(0, DECK_THICK + MARBLE_RADIUS + 0.04, -0.58)
+        .applyQuaternion(q)
+        .add(origin);
+      spawnSpentMarbleAt(latchWorld, new THREE.Quaternion());
+      audio.playTick(920);
+
+      marbleGroup.visible = false;
+      marbleBody.type = CANNON.Body.KINEMATIC;
+      marbleBody.velocity.set(0, 0, 0);
+      marbleBody.angularVelocity.set(0, 0, 0);
+      activeRide = { kind: 'pendulum_relay', rt, elapsed: 0, duration: 0.34 };
+      return;
+    }
+
+    // 9. SEESAW CATAPULT RELAY — incoming marble tips seesaw to launch waiting marble UP +1 floor & +2 tiles forward!
+    if (
+      p.type === 'seesaw' &&
+      rt.relayState === 'ready' &&
+      dy > 0 &&
+      dy < 0.95 &&
+      localZ > -0.95 &&
+      localZ < 0.1 &&
+      Math.abs(localX) < 0.55
+    ) {
+      rt.relayState = 'cascading';
+      const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), rotToYaw(p.rot));
+      const cupWorld = new THREE.Vector3(0, DECK_THICK + 0.52 + MARBLE_RADIUS, -0.64)
+        .applyQuaternion(q)
+        .add(origin);
+      const parked = spawnSpentMarbleAt(cupWorld, new THREE.Quaternion());
+
+      marbleGroup.visible = false;
+      marbleBody.type = CANNON.Body.KINEMATIC;
+      marbleBody.velocity.set(0, 0, 0);
+      marbleBody.angularVelocity.set(0, 0, 0);
+      activeRide = { kind: 'seesaw_relay', rt, elapsed: 0, duration: 0.24, parkedMarble: parked };
+      return;
+    }
+
+    // 10. PULLEY DROP RELAY — drops into bottom catch bucket, spins wheel, opens upper gate (+2 floors) to launch waiting marble!
+    if (
+      p.type === 'pulley' &&
+      rt.relayState === 'ready' &&
+      dy > 0 &&
+      dy < 0.9 &&
+      Math.hypot(dx, dz) < 0.68
+    ) {
+      rt.relayState = 'cascading';
+      const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), rotToYaw(p.rot));
+      const bucketWorld = new THREE.Vector3(0, DECK_THICK + 0.33, -0.18)
+        .applyQuaternion(q)
+        .add(origin);
+      const parked = spawnSpentMarbleAt(bucketWorld, new THREE.Quaternion());
+      audio.playPulleyDrop();
+
+      marbleGroup.visible = false;
+      marbleBody.type = CANNON.Body.KINEMATIC;
+      marbleBody.velocity.set(0, 0, 0);
+      marbleBody.angularVelocity.set(0, 0, 0);
+      activeRide = { kind: 'pulley_relay', rt, elapsed: 0, duration: 0.62, parkedMarble: parked };
       return;
     }
   }

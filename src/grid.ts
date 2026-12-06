@@ -21,6 +21,9 @@ export type PieceType =
   | 'lift'
   | 'corkscrew'
   | 'domino'
+  | 'pendulum'
+  | 'seesaw'
+  | 'pulley'
   | 'bumper';
 
 export interface PieceDef {
@@ -29,8 +32,10 @@ export interface PieceDef {
   shortName: string;
   badge: string;
   hint: string;
-  /** Number of vertical levels this piece occupies upward from its base gy (1 = single floor, 2 = spans gy..gy+1, 3 = spans gy..gy+2) */
+  /** Number of vertical levels this piece occupies upward from its base gy */
   verticalSpan: number;
+  /** Highlights chain-reaction relay contraptions in the palette */
+  isRelay?: boolean;
   /** Whether only one can exist on the board */
   unique?: boolean;
 }
@@ -105,8 +110,36 @@ export const PIECE_CATALOG: PieceDef[] = [
     name: 'Domino Relay',
     shortName: 'Dominoes',
     badge: '▯▯',
-    hint: 'Toppling copper dominoes knock a waiting relay marble off the far end',
+    hint: 'RELAY: Toppling copper dominoes knock a waiting marble off the far end',
     verticalSpan: 1,
+    isRelay: true,
+  },
+  {
+    type: 'pendulum',
+    name: 'Pendulum Relay',
+    shortName: 'Hammer',
+    badge: '⏉',
+    hint: 'RELAY: Trip-latch drops a brass hammer that blasts a waiting marble forward fast',
+    verticalSpan: 1,
+    isRelay: true,
+  },
+  {
+    type: 'seesaw',
+    name: 'Seesaw Catapult',
+    shortName: 'Seesaw ↑1',
+    badge: '⚖',
+    hint: 'RELAY: Weight tips a brass seesaw to catapult a waiting marble UP 1 floor & 2 tiles forward',
+    verticalSpan: 1,
+    isRelay: true,
+  },
+  {
+    type: 'pulley',
+    name: 'Pulley Drop Relay',
+    shortName: 'Pulley ↑2',
+    badge: '⇪',
+    hint: 'RELAY: Falling bucket spins an overhead pulley to release a waiting marble 2 floors UP',
+    verticalSpan: 3,
+    isRelay: true,
   },
   {
     type: 'bumper',

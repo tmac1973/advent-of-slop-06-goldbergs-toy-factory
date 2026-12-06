@@ -263,6 +263,67 @@ export class WorkshopAudio {
     osc.stop(t + 0.26);
   }
 
+  /** Heavy brass pendulum mallet CLANG striking the waiting relay marble! */
+  public playHammerStrike(): void {
+    const r = this.ready();
+    if (!r) return;
+    const t = r.ctx.currentTime;
+    for (const [freq, amp, decay] of [
+      [310, 0.26, 0.28],
+      [880, 0.2, 0.35],
+      [1480, 0.12, 0.22],
+    ] as const) {
+      const osc = r.ctx.createOscillator();
+      const g = r.ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, t);
+      osc.frequency.exponentialRampToValueAtTime(freq * 0.72, t + decay);
+      g.gain.setValueAtTime(amp, t);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + decay);
+      osc.connect(g).connect(r.out);
+      osc.start(t);
+      osc.stop(t + decay + 0.03);
+    }
+  }
+
+  /** Wooden-brass seesaw lever THWACK catapulting the relay marble upward! */
+  public playSeesawFlip(): void {
+    const r = this.ready();
+    if (!r) return;
+    const t = r.ctx.currentTime;
+    const osc = r.ctx.createOscillator();
+    const g = r.ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(150, t);
+    osc.frequency.exponentialRampToValueAtTime(440, t + 0.12);
+    osc.frequency.exponentialRampToValueAtTime(210, t + 0.26);
+    g.gain.setValueAtTime(0.28, t);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.3);
+    osc.connect(g).connect(r.out);
+    osc.start(t);
+    osc.stop(t + 0.32);
+  }
+
+  /** Rapid brass pulley wheel ratchet whir + upper gate release clink! */
+  public playPulleyDrop(): void {
+    const r = this.ready();
+    if (!r) return;
+    const now = r.ctx.currentTime;
+    for (let i = 0; i < 6; i++) {
+      const t = now + i * 0.065;
+      const osc = r.ctx.createOscillator();
+      const g = r.ctx.createGain();
+      osc.type = 'square';
+      osc.frequency.setValueAtTime(620 + i * 75, t);
+      osc.frequency.exponentialRampToValueAtTime(360, t + 0.025);
+      g.gain.setValueAtTime(0.08, t);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.032);
+      osc.connect(g).connect(r.out);
+      osc.start(t);
+      osc.stop(t + 0.04);
+    }
+  }
+
   /** Joyful bronze victory bell + toy-box music-box chord! */
   public playVictoryBell(): void {
     const r = this.ready();

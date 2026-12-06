@@ -22,6 +22,14 @@ export const SPRING_UP_SPEED =
   (LEVEL_H + 0.5 * Math.abs(GRAVITY_Y) * SPRING_FLIGHT_TIME * SPRING_FLIGHT_TIME) /
   SPRING_FLIGHT_TIME; // ~6.65 m/s
 
+/** Calibrated Seesaw Catapult Relay launch physics (from local z=+0.55 to +2 cells forward, +1 floor up). */
+export const SEESAW_LAUNCH_Z = 0.55;
+export const SEESAW_FLIGHT_TIME = 0.68;
+export const SEESAW_FWD_SPEED = (2 * CELL - SEESAW_LAUNCH_Z) / SEESAW_FLIGHT_TIME; // ~5.07 m/s
+export const SEESAW_UP_SPEED =
+  (LEVEL_H + 0.5 * Math.abs(GRAVITY_Y) * SEESAW_FLIGHT_TIME * SEESAW_FLIGHT_TIME) /
+  SEESAW_FLIGHT_TIME; // ~6.42 m/s
+
 export interface XylophoneBarAnim {
   mesh: THREE.Mesh;
   mat: THREE.MeshStandardMaterial;
@@ -50,6 +58,11 @@ export interface PieceRuntime {
   relayMarble?: THREE.Object3D;
   relayState?: 'ready' | 'cascading' | 'launched';
   relayTimer?: number;
+  hammerPivot?: THREE.Object3D;
+  seesawPivot?: THREE.Object3D;
+  pulleyWheel?: THREE.Object3D;
+  pulleyBucket?: THREE.Object3D;
+  pulleyGate?: THREE.Object3D;
   springPad?: THREE.Object3D;
   springAnim?: number;
   liftPlatform?: THREE.Object3D;
@@ -176,6 +189,11 @@ export function buildPieceVisual(
   chevronMat?: THREE.MeshStandardMaterial;
   dominoPlaceholders?: THREE.Mesh[];
   relayMarble?: THREE.Object3D;
+  hammerPivot?: THREE.Object3D;
+  seesawPivot?: THREE.Object3D;
+  pulleyWheel?: THREE.Object3D;
+  pulleyBucket?: THREE.Object3D;
+  pulleyGate?: THREE.Object3D;
 } {
   const group = new THREE.Group();
 
@@ -651,6 +669,238 @@ export function buildPieceVisual(
     return { group, dominoPlaceholders, relayMarble };
   }
 
+  if (type === 'pendulum') {
+    // Pendulum Hammer Relay: trip-latch at -Z drops a cocked brass mallet to blast the waiting marble at +Z!
+    buildStraightVisual(group, mats, CELL, 0, mats.castIron);
+
+    // Glowing copper trip-latch pedal near entry (-Z)
+    const latch = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.08, 0.34), mats.amberGlow);
+    latch.position.set(0, DECK_THICK + 0.04, -0.58);
+    group.add(latch);
+
+    // Tall iron & brass hammer gantry straddling the track
+    for (const sx of [-0.68, 0.68]) {
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.65, 0.18), mats.castIron);
+      post.position.set(sx, 0.88, 0.16);
+      post.castShadow = true;
+      group.add(post);
+    }
+    const crossBar = new THREE.Mesh(new THREE.BoxGeometry(1.56, 0.14, 0.22), mats.brightBrass);
+    crossBar.position.set(0, 1.68, 0.16);
+    group.add(crossBar);
+
+    // Cocked Brass Pendulum Mallet (pivots around X: +1.08 cocked back -> -0.28 strikes +Z marble!)
+    const hammerPivot = new THREE.Group();
+    hammerPivot.position.set(0, 1.62, 0.16);
+    hammerPivot.rotation.x = 1.08;
+
+    const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 1.18, 8), mats.brass);
+    arm.position.y = -0.59;
+    hammerPivot.add(arm);
+
+    const malletHead = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 0.56, 14), mats.copper);
+    malletHead.rotation.x = Math.PI / 2;
+    malletHead.position.y = -1.16;
+    malletHead.castShadow = true;
+    hammerPivot.add(malletHead);
+
+    const malletFace = new THREE.Mesh(new THREE.TorusGeometry(0.21, 0.04, 8, 16), mats.brightBrass);
+    malletFace.position.set(0, -1.16, 0.26);
+    hammerPivot.add(malletFace);
+    group.add(hammerPivot);
+
+    // Brass anvil tee + waiting Relay Marble at +Z
+    const tee = new THREE.Mesh(new THREE.TorusGeometry(0.19, 0.035, 6, 16), mats.brightBrass);
+    tee.rotation.x = Math.PI / 2;
+    tee.position.set(0, DECK_THICK + 0.02, 0.66);
+    group.add(tee);
+
+    const relayMarble = new THREE.Group();
+    relayMarble.position.set(0, DECK_THICK + MARBLE_RADIUS + 0.01, 0.66);
+    const rSphere = new THREE.Mesh(
+      new THREE.SphereGeometry(MARBLE_RADIUS, 20, 16),
+      mats.crimsonEnamel,
+    );
+    rSphere.castShadow = true;
+    relayMarble.add(rSphere);
+    const rBand = new THREE.Mesh(
+      new THREE.TorusGeometry(MARBLE_RADIUS + 0.005, 0.024, 8, 20),
+      mats.brightBrass,
+    );
+    rBand.rotation.x = Math.PI / 2;
+    relayMarble.add(rBand);
+    group.add(relayMarble);
+
+    buildFlowChevron(group, mats.amberGlow, DECK_THICK + 0.018, 0.1, 0.9);
+    return { group, hammerPivot, relayMarble };
+  }
+
+  if (type === 'seesaw') {
+    // Seesaw Catapult Relay: incoming marble drops into near (-Z) cup, flipping far (+Z) Relay Marble UP +1 floor & +2 tiles forward!
+    const base = new THREE.Mesh(new THREE.BoxGeometry(1.32, DECK_THICK, 1.88), mats.castIron);
+    base.position.y = DECK_THICK * 0.5;
+    base.receiveShadow = true;
+    group.add(base);
+
+    // Central brass A-frame fulcrum
+    const fulcrum = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.26, 0.42, 8), mats.brightBrass);
+    fulcrum.position.set(0, DECK_THICK + 0.21, 0);
+    group.add(fulcrum);
+
+    // Pivoting mahogany & brass teeter-totter beam (starts tilted: -Z high, +Z low)
+    const seesawPivot = new THREE.Group();
+    seesawPivot.position.set(0, DECK_THICK + 0.36, 0);
+    seesawPivot.rotation.x = -0.26;
+
+    const beam = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.1, 1.66), mats.darkWood);
+    beam.castShadow = true;
+    seesawPivot.add(beam);
+
+    const trim = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.05, 1.7), mats.brightBrass);
+    seesawPivot.add(trim);
+
+    // Near (-Z) catch cup & far (+Z) launch cup
+    for (const [cz, cupMat] of [
+      [-0.64, mats.copper],
+      [SEESAW_LAUNCH_Z, mats.amberGlow],
+    ] as const) {
+      const cup = new THREE.Mesh(new THREE.TorusGeometry(0.28, 0.055, 8, 16), cupMat);
+      cup.rotation.x = Math.PI / 2;
+      cup.position.set(0, 0.1, cz);
+      seesawPivot.add(cup);
+    }
+
+    // Waiting Relay Marble nestled in the far (+Z) catapult cup!
+    const relayMarble = new THREE.Group();
+    relayMarble.position.set(0, 0.08 + MARBLE_RADIUS, SEESAW_LAUNCH_Z);
+    const rSphere = new THREE.Mesh(
+      new THREE.SphereGeometry(MARBLE_RADIUS, 20, 16),
+      mats.crimsonEnamel,
+    );
+    rSphere.castShadow = true;
+    relayMarble.add(rSphere);
+    const rBand = new THREE.Mesh(
+      new THREE.TorusGeometry(MARBLE_RADIUS + 0.005, 0.024, 8, 20),
+      mats.brightBrass,
+    );
+    rBand.rotation.x = Math.PI / 2;
+    relayMarble.add(rBand);
+    seesawPivot.add(relayMarble);
+
+    group.add(seesawPivot);
+
+    // Dotted calibrated ballistic trajectory preview arc!
+    const arcPts: THREE.Vector3[] = [];
+    const steps = 18;
+    for (let i = 0; i <= steps; i++) {
+      const t = (i / steps) * SEESAW_FLIGHT_TIME;
+      const y = DECK_THICK + MARBLE_RADIUS + 0.25 + SEESAW_UP_SPEED * t + 0.5 * GRAVITY_Y * t * t;
+      const z = SEESAW_LAUNCH_Z + SEESAW_FWD_SPEED * t;
+      arcPts.push(new THREE.Vector3(0, y, z));
+    }
+    const arcLine = new THREE.Line(
+      new THREE.BufferGeometry().setFromPoints(arcPts),
+      new THREE.LineDashedMaterial({
+        color: 0xffb84d,
+        dashSize: 0.2,
+        gapSize: 0.15,
+        transparent: true,
+        opacity: isGhost ? 0.95 : 0.34,
+      }),
+    );
+    arcLine.computeLineDistances();
+    group.add(arcLine);
+
+    return { group, seesawPivot, relayMarble };
+  }
+
+  if (type === 'pulley') {
+    // Pulley Drop Relay: bottom catch bucket drops on marble weight, spinning overhead brass pulley wheel
+    // to yank open an upper release gate 2 floors UP (gy + 2) and launch a waiting Relay Marble!
+    const topY = 2 * LEVEL_H;
+    const frameH = topY + 1.35;
+
+    // Bottom entry trough & upper exit launch deck
+    const botDeck = new THREE.Mesh(new THREE.BoxGeometry(1.26, DECK_THICK, 1.5), mats.darkWood);
+    botDeck.position.set(0, DECK_THICK * 0.5, -0.25);
+    group.add(botDeck);
+
+    const topDeck = new THREE.Mesh(new THREE.BoxGeometry(1.26, DECK_THICK, 1.35), mats.darkWood);
+    topDeck.position.set(0, topY + DECK_THICK * 0.5, 0.32);
+    topDeck.castShadow = true;
+    group.add(topDeck);
+
+    for (const sx of [-0.58, 0.58]) {
+      const topRail = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 1.35, 8), mats.brightBrass);
+      topRail.rotation.x = Math.PI / 2;
+      topRail.position.set(sx, topY + DECK_THICK + 0.16, 0.32);
+      group.add(topRail);
+
+      // Tall crane side uprights
+      const upright = new THREE.Mesh(new THREE.BoxGeometry(0.14, frameH, 0.16), mats.castIron);
+      upright.position.set(sx * 1.15, frameH * 0.5, 0);
+      upright.castShadow = true;
+      group.add(upright);
+    }
+
+    const crownBeam = new THREE.Mesh(new THREE.BoxGeometry(1.55, 0.16, 0.24), mats.brass);
+    crownBeam.position.set(0, frameH, 0);
+    group.add(crownBeam);
+
+    // Overhead spoked brass Pulley Wheel
+    const pulleyWheel = createGearMesh(0.46, 14, 0.14, mats.brightBrass, 5);
+    pulleyWheel.rotation.y = Math.PI / 2;
+    pulleyWheel.position.set(0, frameH - 0.08, 0);
+    group.add(pulleyWheel);
+
+    // Taut vertical copper pulley cable from wheel down to bucket
+    const cable = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, topY + 0.85, 6), mats.copper);
+    cable.position.set(0, (topY + 0.85) * 0.5 + 0.35, -0.18);
+    group.add(cable);
+
+    // Bottom hanging Copper Catch Bucket (drops downward when incoming marble lands inside!)
+    const pulleyBucket = new THREE.Group();
+    pulleyBucket.position.set(0, DECK_THICK + 0.28, -0.18);
+    const bucketCup = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.44, 0.34, 0.36, 14, 1, true),
+      mats.copper,
+    );
+    pulleyBucket.add(bucketCup);
+    const bucketRim = new THREE.Mesh(new THREE.TorusGeometry(0.44, 0.045, 8, 16), mats.amberGlow);
+    bucketRim.rotation.x = Math.PI / 2;
+    bucketRim.position.y = 0.18;
+    pulleyBucket.add(bucketRim);
+    group.add(pulleyBucket);
+
+    // Upper Hinged Brass Release Gate at gy + 2 (swings upward when cable pulls!)
+    const pulleyGate = new THREE.Group();
+    pulleyGate.position.set(0, topY + DECK_THICK + 0.42, 0.62);
+    const gateBar = new THREE.Mesh(new THREE.BoxGeometry(1.06, 0.38, 0.08), mats.brightBrass);
+    gateBar.position.y = -0.18;
+    pulleyGate.add(gateBar);
+    group.add(pulleyGate);
+
+    // Waiting Relay Marble perched behind the upper gate at gy + 2!
+    const relayMarble = new THREE.Group();
+    relayMarble.position.set(0, topY + DECK_THICK + MARBLE_RADIUS + 0.01, 0.22);
+    const rSphere = new THREE.Mesh(
+      new THREE.SphereGeometry(MARBLE_RADIUS, 20, 16),
+      mats.crimsonEnamel,
+    );
+    rSphere.castShadow = true;
+    relayMarble.add(rSphere);
+    const rBand = new THREE.Mesh(
+      new THREE.TorusGeometry(MARBLE_RADIUS + 0.005, 0.024, 8, 20),
+      mats.brightBrass,
+    );
+    rBand.rotation.x = Math.PI / 2;
+    relayMarble.add(rBand);
+    group.add(relayMarble);
+
+    buildFlowChevron(group, mats.amberGlow, topY + DECK_THICK + 0.02, 0.72, 0.95);
+    return { group, pulleyWheel, pulleyBucket, pulleyGate, relayMarble };
+  }
+
   // 'bumper' — 45° Spinning Cog Deflector (reflects -Z <-> +X cleanly!)
   const deck = new THREE.Mesh(new THREE.BoxGeometry(1.96, DECK_THICK, 1.96), mats.darkWood);
   deck.position.y = DECK_THICK * 0.5;
@@ -780,6 +1030,11 @@ export function instantiatePiece(
     relayMarble: built.relayMarble,
     relayState: 'ready',
     relayTimer: 0,
+    hammerPivot: built.hammerPivot,
+    seesawPivot: built.seesawPivot,
+    pulleyWheel: built.pulleyWheel,
+    pulleyBucket: built.pulleyBucket,
+    pulleyGate: built.pulleyGate,
     springPad: built.springPad,
     springAnim: 0,
     liftPlatform: built.liftPlatform,
@@ -1044,6 +1299,40 @@ export function instantiatePiece(
       dominoes.push({ body: dBody, mesh: m, initPos, initQuat, fallen: false });
     }
     runtime.dominoes = dominoes;
+  } else if (placed.type === 'pendulum' || placed.type === 'seesaw') {
+    addStraightChannelColliders(CELL, 0);
+  } else if (placed.type === 'pulley') {
+    // Bottom bucket floor & backstop + upper launch deck at gy + 2
+    bodies.push(
+      addLocalBoxBody(
+        world,
+        origin,
+        yaw,
+        new THREE.Vector3(0, DECK_THICK * 0.5, -0.25),
+        new THREE.Vector3(0.68, DECK_THICK * 0.5, 0.8),
+        physMats.track,
+      ),
+    );
+    bodies.push(
+      addLocalBoxBody(
+        world,
+        origin,
+        yaw,
+        new THREE.Vector3(0, 0.42, 0.48),
+        new THREE.Vector3(0.65, 0.4, 0.1),
+        physMats.track,
+      ),
+    );
+    bodies.push(
+      addLocalBoxBody(
+        world,
+        origin,
+        yaw,
+        new THREE.Vector3(0, 2 * LEVEL_H + DECK_THICK * 0.5, 0.32),
+        new THREE.Vector3(0.68, DECK_THICK * 0.5, 0.68),
+        physMats.track,
+      ),
+    );
   } else if (placed.type === 'bumper') {
     // Flat floor deck
     bodies.push(
@@ -1103,10 +1392,15 @@ export function resetPieceRuntime(rt: PieceRuntime): void {
       bar.mat.emissiveIntensity = 0.14;
     }
   }
+  rt.relayState = 'ready';
+  rt.relayTimer = 0;
+  if (rt.relayMarble) rt.relayMarble.visible = true;
+  if (rt.hammerPivot) rt.hammerPivot.rotation.x = 1.08;
+  if (rt.seesawPivot) rt.seesawPivot.rotation.x = -0.26;
+  if (rt.pulleyWheel) rt.pulleyWheel.rotation.z = 0;
+  if (rt.pulleyBucket) rt.pulleyBucket.position.y = DECK_THICK + 0.28;
+  if (rt.pulleyGate) rt.pulleyGate.rotation.x = 0;
   if (rt.dominoes) {
-    rt.relayState = 'ready';
-    rt.relayTimer = 0;
-    if (rt.relayMarble) rt.relayMarble.visible = true;
     const origin = gridToWorld(rt.placed.gx, rt.placed.gy, rt.placed.gz);
     for (const d of rt.dominoes) {
       d.body.position.copy(d.initPos);
