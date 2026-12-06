@@ -40,6 +40,8 @@ import { LEVELS, createPlacedPiece } from './levels';
 import type { LevelCategory, LevelDef } from './levels';
 import { createParticleSystems } from './particles';
 import { WorkshopAudio } from './audio';
+import { deleteSavedMachine, listSavedMachines, saveMachineToStorage } from './storage';
+import type { SavedMachine } from './storage';
 
 // ============================================================================
 // STYLES & DOM LAYOUT
@@ -373,6 +375,132 @@ style.textContent = `
   }
   .banner-title { font-family: Georgia, serif; font-size: 1rem; font-weight: 700; color: #ffe38f; }
   .banner-sub { font-size: 0.75rem; color: #e2d5be; }
+
+  /* Save / Load Browser Storage Modal */
+  .modal-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 40;
+    background: rgba(8, 6, 10, 0.62);
+    backdrop-filter: blur(4px);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    padding: 1rem;
+  }
+  .modal-backdrop.open { display: flex; }
+  .modal-card {
+    width: min(430px, 94vw);
+    max-height: 78vh;
+    border-radius: 13px;
+    padding: 1rem 1.1rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+  }
+  .modal-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .modal-title {
+    font-family: Georgia, serif;
+    font-size: 1.02rem;
+    font-weight: 700;
+    color: #f3c460;
+  }
+  .modal-close {
+    border: 1px solid rgba(226, 174, 74, 0.35);
+    background: rgba(32, 22, 18, 0.85);
+    color: #f4e2c2;
+    width: 1.75rem;
+    height: 1.75rem;
+    border-radius: 6px;
+    cursor: pointer;
+    font-size: 0.85rem;
+  }
+  .modal-close:hover { border-color: #f6c968; }
+  .save-form {
+    display: flex;
+    gap: 0.45rem;
+  }
+  .save-input {
+    flex: 1;
+    min-width: 0;
+    padding: 0.48rem 0.65rem;
+    border-radius: 7px;
+    border: 1px solid rgba(226, 174, 74, 0.42);
+    background: rgba(12, 9, 8, 0.9);
+    color: #fff2d6;
+    font-size: 0.8rem;
+    outline: none;
+  }
+  .save-input:focus { border-color: #ffd573; }
+  .saves-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+    overflow-y: auto;
+    max-height: 44vh;
+    padding-right: 0.15rem;
+  }
+  .save-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    padding: 0.48rem 0.62rem;
+    border-radius: 8px;
+    border: 1px solid rgba(226, 174, 74, 0.24);
+    background: rgba(34, 24, 19, 0.78);
+  }
+  .save-meta {
+    display: flex;
+    flex-direction: column;
+    gap: 0.1rem;
+    min-width: 0;
+  }
+  .save-name {
+    font-size: 0.8rem;
+    font-weight: 700;
+    color: #ffe8ba;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .save-sub {
+    font-size: 0.68rem;
+    color: rgba(226, 206, 170, 0.72);
+  }
+  .save-row-actions {
+    display: flex;
+    gap: 0.3rem;
+    flex: none;
+  }
+  .saves-empty {
+    font-size: 0.78rem;
+    color: rgba(226, 206, 170, 0.68);
+    text-align: center;
+    padding: 0.8rem 0.5rem;
+  }
+  .toast-msg {
+    position: fixed;
+    left: 50%;
+    bottom: 6.1rem;
+    transform: translateX(-50%);
+    z-index: 45;
+    padding: 0.4rem 0.85rem;
+    border-radius: 999px;
+    background: rgba(16, 42, 27, 0.92);
+    border: 1px solid #62f2a2;
+    color: #eafff2;
+    font-size: 0.75rem;
+    font-weight: 600;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 0.25s ease;
+  }
+  .toast-msg.show { opacity: 1; }
 `;
 document.head.appendChild(style);
 
@@ -811,7 +939,31 @@ muteBtn.className = 'action-btn';
 muteBtn.title = 'Toggle sound effects';
 muteBtn.innerHTML = `<span>🔊 SFX</span><span class="kbd">On</span>`;
 
-rightActions.append(runBtn, rotBtn, moveBtn, eraseBtn, undoBtn, flipBtn, clearBtn, followBtn, muteBtn);
+const saveBtn = document.createElement('button');
+saveBtn.type = 'button';
+saveBtn.className = 'action-btn';
+saveBtn.title = 'Save current machine to browser storage';
+saveBtn.innerHTML = `<span>💾 Save</span>`;
+
+const loadBtn = document.createElement('button');
+loadBtn.type = 'button';
+loadBtn.className = 'action-btn';
+loadBtn.title = 'Load a saved machine from browser storage';
+loadBtn.innerHTML = `<span>📂 Load</span><span class="kbd">0</span>`;
+
+rightActions.append(
+  runBtn,
+  rotBtn,
+  moveBtn,
+  eraseBtn,
+  undoBtn,
+  flipBtn,
+  clearBtn,
+  followBtn,
+  muteBtn,
+  saveBtn,
+  loadBtn,
+);
 app.appendChild(rightActions);
 
 // Bottom Piece Palette Dock
@@ -856,6 +1008,167 @@ const bannerTitleEl = bannerEl.querySelector<HTMLElement>('#banner-title')!;
 const bannerSubEl = bannerEl.querySelector<HTMLElement>('#banner-sub')!;
 const bannerNextBtn = bannerEl.querySelector<HTMLButtonElement>('#banner-next')!;
 const bannerEditBtn = bannerEl.querySelector<HTMLButtonElement>('#banner-edit')!;
+
+// Save / Load Modal & Toast
+const toastEl = document.createElement('div');
+toastEl.className = 'toast-msg';
+app.appendChild(toastEl);
+let toastTimer: number | undefined;
+function showToast(msg: string): void {
+  toastEl.textContent = msg;
+  toastEl.classList.add('show');
+  if (toastTimer !== undefined) window.clearTimeout(toastTimer);
+  toastTimer = window.setTimeout(() => toastEl.classList.remove('show'), 2600);
+}
+
+const modalBackdrop = document.createElement('div');
+modalBackdrop.className = 'modal-backdrop';
+modalBackdrop.innerHTML = `
+  <div class="ui-panel modal-card" role="dialog" aria-modal="true" aria-label="Save or Load Machine">
+    <div class="modal-head">
+      <div class="modal-title" id="modal-title">Saved Machines</div>
+      <button type="button" class="modal-close" id="modal-close" aria-label="Close">✕</button>
+    </div>
+    <form class="save-form" id="save-form">
+      <input class="save-input" id="save-name-input" type="text" maxlength="40" placeholder="Machine name..." />
+      <button type="submit" class="action-btn primary" style="grid-column:auto;padding:0.42rem 0.78rem;font-size:0.76rem">Save</button>
+    </form>
+    <div class="saves-list" id="saves-list"></div>
+  </div>
+`;
+app.appendChild(modalBackdrop);
+const modalTitleEl = modalBackdrop.querySelector<HTMLElement>('#modal-title')!;
+const modalCloseBtn = modalBackdrop.querySelector<HTMLButtonElement>('#modal-close')!;
+const saveFormEl = modalBackdrop.querySelector<HTMLFormElement>('#save-form')!;
+const saveInputEl = modalBackdrop.querySelector<HTMLInputElement>('#save-name-input')!;
+const savesListEl = modalBackdrop.querySelector<HTMLElement>('#saves-list')!;
+let lastSavedName = '';
+
+function updateLoadBadge(): void {
+  const count = listSavedMachines().length;
+  loadBtn.innerHTML = `<span>📂 Load</span><span class="kbd">${count}</span>`;
+}
+
+function closeStorageModal(): void {
+  modalBackdrop.classList.remove('open');
+}
+
+function loadSavedMachineEntry(entry: SavedMachine): void {
+  if (movingPiece) cancelActiveMove();
+  stopSimulation();
+  pushUndoSnapshot();
+  clearAllPieces();
+  for (const p of entry.pieces) {
+    placePieceOnBoard(createPlacedPiece(p.type, p.gx, p.gy, p.gz, p.rot, false, p.spinDir));
+  }
+  lastSavedName = entry.name;
+  setActiveFloor(entry.activeFloor);
+  taglineEl.textContent = `Loaded saved machine “${entry.name}” (${entry.pieces.length} pieces) — edit freely or press Release!`;
+  closeStorageModal();
+  audio.playPlace();
+  showToast(`Loaded “${entry.name}” (${entry.pieces.length} pieces)`);
+}
+
+function renderSavesList(): void {
+  const saves = listSavedMachines();
+  updateLoadBadge();
+  savesListEl.innerHTML = '';
+  if (saves.length === 0) {
+    const empty = document.createElement('div');
+    empty.className = 'saves-empty';
+    empty.textContent = 'No machines saved in this browser yet. Enter a name above and click Save!';
+    savesListEl.appendChild(empty);
+    return;
+  }
+  for (const entry of saves) {
+    const row = document.createElement('div');
+    row.className = 'save-row';
+
+    const meta = document.createElement('div');
+    meta.className = 'save-meta';
+    const nameEl = document.createElement('div');
+    nameEl.className = 'save-name';
+    nameEl.textContent = entry.name;
+    const subEl = document.createElement('div');
+    subEl.className = 'save-sub';
+    const when = new Date(entry.savedAt).toLocaleString(undefined, {
+      month: 'short',
+      day: 'numeric',
+      hour: 'numeric',
+      minute: '2-digit',
+    });
+    subEl.textContent = `${entry.pieces.length} pieces · ${when}`;
+    meta.append(nameEl, subEl);
+
+    const actions = document.createElement('div');
+    actions.className = 'save-row-actions';
+
+    const loadItemBtn = document.createElement('button');
+    loadItemBtn.type = 'button';
+    loadItemBtn.className = 'action-btn toggled';
+    loadItemBtn.textContent = 'Load';
+    loadItemBtn.addEventListener('click', () => {
+      audio.unlock();
+      loadSavedMachineEntry(entry);
+    });
+
+    const delItemBtn = document.createElement('button');
+    delItemBtn.type = 'button';
+    delItemBtn.className = 'action-btn';
+    delItemBtn.title = `Delete ${entry.name}`;
+    delItemBtn.textContent = '✕';
+    delItemBtn.addEventListener('click', () => {
+      audio.unlock();
+      deleteSavedMachine(entry.id);
+      audio.playRemove();
+      renderSavesList();
+    });
+
+    actions.append(loadItemBtn, delItemBtn);
+    row.append(meta, actions);
+    savesListEl.appendChild(row);
+  }
+}
+
+function openStorageModal(mode: 'save' | 'load'): void {
+  if (movingPiece) cancelActiveMove();
+  if (simMode !== 'build') stopSimulation();
+  audio.unlock();
+  modalTitleEl.textContent = mode === 'save' ? 'Save Machine to Browser' : 'Load Saved Machine';
+  const saves = listSavedMachines();
+  saveInputEl.value = lastSavedName || `My Machine ${saves.length + 1}`;
+  renderSavesList();
+  modalBackdrop.classList.add('open');
+  if (mode === 'save') {
+    saveInputEl.focus();
+    saveInputEl.select();
+  }
+}
+
+modalCloseBtn.addEventListener('click', closeStorageModal);
+saveInputEl.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') closeStorageModal();
+});
+modalBackdrop.addEventListener('click', (e) => {
+  if (e.target === modalBackdrop) closeStorageModal();
+});
+saveFormEl.addEventListener('submit', (e) => {
+  e.preventDefault();
+  audio.unlock();
+  const saved = saveMachineToStorage(saveInputEl.value, snapshotBoard(), activeFloor);
+  if (saved) {
+    lastSavedName = saved.name;
+    audio.playPlace();
+    renderSavesList();
+    showToast(`Saved “${saved.name}” (${saved.pieces.length} pieces)`);
+    closeStorageModal();
+  } else {
+    showToast('Could not write to browser storage');
+  }
+});
+saveBtn.addEventListener('click', () => openStorageModal('save'));
+loadBtn.addEventListener('click', () => openStorageModal('load'));
+updateLoadBadge();
 
 function hideBanner(): void {
   bannerEl.className = 'banner';
@@ -1968,6 +2281,10 @@ window.addEventListener('keydown', (e) => {
   const key = e.key.toLowerCase();
   heldKeys.add(key);
 
+  if (key === 'escape' && modalBackdrop.classList.contains('open')) {
+    closeStorageModal();
+    return;
+  }
   if ((e.ctrlKey || e.metaKey) && key === 'z' && simMode === 'build') {
     e.preventDefault();
     performUndo();

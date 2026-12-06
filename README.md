@@ -27,6 +27,7 @@ An interactive 3D grid-based Rube Goldberg marble contraption builder set on a s
 - **4 Pre-Built Machines (`▶ Pre-Built (4)`):** Ready to watch immediately (or edit & remix) — **1 · Grand 4-Relay** (all 4 relays), **2 · Sky Leapfrog** (dual Spring Jumps + Steam Lift up to Floor 5), **3 · Double Corkscrew** (6-floor plunge through two Corkscrew Drops & CW/CCW Cog Bumpers), and **4 · Relay Gauntlet** (6-marble, 5-relay chain reaction).
 - **4 Build Puzzles (`🔧 Puzzles (4)`):** Pre-placed Start & Goal across multiple floors (`First Descent`, `Steam Climb`, `Corkscrew Drop`, `Chain Relay`) — all freely movable if you want to remix.
 - **Free Sandbox (`✦ Sandbox`):** Open 8×8×6 workbench with movable Start & Goal.
+- **Browser Save / Load (`💾 Save` / `📂 Load`):** Save named custom contraptions to `localStorage` and reload or delete them anytime across sessions.
 - **Controls:** **Left-Click:** Place piece (or click a placed Cog 90° to flip spin) · **`M` (`✥ Move`):** Pick up & move any piece (including Start & Goal) · **`Ctrl+Z` (`↶ Undo`):** Undo last edit · **Right-Click / `X`:** Erase piece · **`R`:** Rotate 90° · **`F`:** Flip Cog spin (`CCW`/`CW`) · **`1`–`6` or `Q`/`E`:** Switch vertical build floor (`F1`–`F6`) · **Middle-Drag (or Left-Drag):** Orbit camera · **Right-Drag / `WASD` / Arrows:** Move/pan camera · **Scroll:** Zoom · **`Space`:** Release marble / Reset.
 
 ## Sources
